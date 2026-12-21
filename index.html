@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Solène — 2027 AI Digital Planner & Personal Sanctuary</title>
-  <meta name="description" content="A calm, minimal, AI-powered digital planner for 2027. Organize thoughts with AI brain dumps, plan your week, track routines, wellness, books, and goals in one serene space." />
+  <title>LifeSync — Your life, organized in one place.</title>
+  <meta name="description" content="LifeSync — Your life, organized in one place. Organize thoughts with AI brain dumps, plan your week, track routines, wellness, finances, books, and goals in one serene space." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='10' fill='%23f7ebec'/%3E%3Cpath d='M16 6c4 4 7 8 7 13a7 7 0 0 1-14 0c0-5 3-9 7-13Z' fill='none' stroke='%239f6068' stroke-width='1.8' stroke-linecap='round'/%3E%3Cpath d='M16 11v14' stroke='%239f6068' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -31,8 +31,8 @@
             </svg>
           </span>
           <span class="brand-text">
-            <span class="brand-name">Solène</span>
-            <span class="brand-sub">2027 Planner</span>
+            <span class="brand-name">LifeSync</span>
+            <span class="brand-sub">Your life, organized</span>
           </span>
         </a>
       </div>
@@ -96,8 +96,8 @@
             <path d="M16 11v14" />
           </svg>
         </span>
-        <span class="brand-name">Solène</span>
-        <span class="brand-year-pill">2027</span>
+        <span class="brand-name">LifeSync</span>
+        <span class="brand-year-pill" id="mobile-year-pill"></span>
       </button>
       <div class="mobile-header-actions">
         <button class="icon-btn" id="mobile-settings-btn" type="button" aria-label="Preferences">
@@ -141,7 +141,7 @@
   <div class="sheet-backdrop" id="more-sheet-backdrop" hidden>
     <div class="more-sheet" id="more-sheet" role="dialog" aria-modal="true" aria-label="More sections">
       <div class="sheet-handle" aria-hidden="true"></div>
-      <h2 class="sheet-title">Explore Solène</h2>
+      <h2 class="sheet-title">Explore LifeSync</h2>
       <div class="more-sheet-grid">
         <button class="more-sheet-tile" data-nav="health" id="sheet-health" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 21s-7-4.5-9-9.2C1.6 8.3 3.7 5 7 5c2 0 3.5 1.1 5 2.8C13.5 6.1 15 5 17 5c3.3 0 5.4 3.3 4 6.8C19 16.5 12 21 12 21Z"/></svg>
@@ -179,6 +179,7 @@
   <script src="js/ai.js"></script>
   <script src="js/views.js"></script>
   <script src="js/auth.js"></script>
+  <script src="js/migration.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

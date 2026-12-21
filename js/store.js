@@ -1,5 +1,5 @@
 /* ==========================================================================
-   LifeSync 2027 — Local State Store & Seed Data
+   LifeSync — Local State Store & Legacy Seed Reference
    ========================================================================== */
 
 (function (global) {
@@ -57,7 +57,7 @@
     "Soft routines protect your peace and sharpen your focus.",
     "Slow down enough to notice how far you have already come.",
     "Clarity comes after writing things down, not before.",
-    "Rest is a productive part of your 2027 rhythm.",
+    "Rest is a productive part of your rhythm.",
     "Small promises kept to yourself become unshakable confidence."
   ];
 
@@ -647,8 +647,8 @@
   }
 
   function createEmptyState(userName = "Maya") {
-    const activeDay = "2027-01-05";
-    const weekStart = "2027-01-04";
+    const activeDay = toDateISO(new Date());
+    const weekStart = getMondayISO(activeDay);
     return {
       meta: {
         userName,

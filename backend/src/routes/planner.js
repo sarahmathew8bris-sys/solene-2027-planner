@@ -111,8 +111,8 @@ router.get("/state", async (req, res, next) => {
           }
         : {
             userName: req.user.name,
-            activeDay: "2027-01-05",
-            weekStart: "2027-01-04",
+            activeDay: new Date().toISOString().slice(0, 10),
+            weekStart: new Date().toISOString().slice(0, 10),
             waterGoal: 8,
             readingGoal2027: 24,
             currency: "INR"
@@ -909,6 +909,326 @@ router.delete("/notes/:id", requireCsrf, async (req, res, next) => {
     if (!existing) return res.status(404).json({ error: "Note not found." });
     await prisma.savedNote.delete({ where: { id: existing.id } });
     return res.json({ ok: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/* ==========================================================================
+   SAFE LEGACY LOCALSTORAGE MIGRATION (NO MENSTRUAL DATA)
+   ========================================================================== */
+
+router.post("/import-legacy", requireCsrf, async (req, res, next) => {
+  try {
+    const userId = req.user.id;
+    const body = req.body || {};
+
+    if (body.ambiguous && !body.confirmAmbiguous) {
+      return res.status(400).json({ error: "Explicit confirmation is required to import ambiguous records." });
+    }
+
+    const amb = body.confirmAmbiguous && body.ambiguous && typeof body.ambiguous === "object"
+      ? body.ambiguous
+      : null;
+
+    const combine = (a, b) => [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])];
+    const combineObj = (a, b) => ({ ...(a && typeof a === "object" ? a : {}), ...(b && typeof b === "object" ? b : {}) });
+
+    const tasksIn = combine(body.tasks, amb?.tasks);
+    const notesIn = combine(body.savedNotes, amb?.savedNotes);
+    const dumpsIn = combine(body.brainDumps, amb?.brainDumps);
+    const goalsIn = combine(body.goals, amb?.goals);
+    const booksIn = combine(body.books, amb?.books);
+    const supsIn = combine(body.supplements, amb?.supplements);
+    const finTxIn = combine(body.finance?.transactions, amb?.finance?.transactions);
+    const finSavIn = combine(body.finance?.savingsGoals, amb?.finance?.savingsGoals);
+    const finBillIn = combine(body.finance?.bills, amb?.finance?.bills);
+    const routineLogsIn = combineObj(body.routines?.logs, amb?.routines?.logs);
+    const wellnessLogsIn = combineObj(body.wellnessLogs, amb?.wellnessLogs);
+
+    const counts = {
+      tasks: 0,
+      savedNotes: 0,
+      brainDumps: 0,
+      routineItems: 0,
+      routineLogs: 0,
+      goals: 0,
+      books: 0,
+      supplements: 0,
+      wellnessLogs: 0,
+      transactions: 0,
+      savingsGoals: 0,
+      bills: 0,
+      skipped: 0
+    };
+
+    await prisma.$transaction(async (tx) => {
+      for (const t of tasksIn) {
+        const title = String(t?.title || "").trim().slice(0, 200);
+        if (!title) continue;
+        const day = t?.day && isValidDateISO(String(t.day)) ? String(t.day) : null;
+        const category = String(t?.category || "Personal").slice(0, 40);
+        const dup = await tx.task.findFirst({ where: { userId, title, day, category } });
+        if (dup) { counts.skipped += 1; continue; }
+        const deadline = t?.deadline && isValidDateISO(String(t.deadline)) ? String(t.deadline) : "";
+        await tx.task.create({
+          data: {
+            userId,
+            title,
+            day,
+            time: String(t?.time || "").slice(0, 10),
+            priority: PRIORITIES.includes(String(t?.priority)) ? String(t.priority) : "medium",
+            category,
+            deadline,
+            reminder: String(t?.reminder || "").slice(0, 10),
+            notes: String(t?.notes || "").slice(0, 1000),
+            completed: Boolean(t?.completed)
+          }
+        });
+        counts.tasks += 1;
+      }
+
+      for (const n of notesIn) {
+        const text = String(n?.text || "").trim().slice(0, 1000);
+        if (!text) continue;
+        const date = isValidDateISO(String(n?.date)) ? String(n.date) : new Date().toISOString().slice(0, 10);
+        const category = String(n?.category || "Idea").slice(0, 40);
+        const dup = await tx.savedNote.findFirst({ where: { userId, text, date } });
+        if (dup) { counts.skipped += 1; continue; }
+        await tx.savedNote.create({ data: { userId, text, category, date } });
+        counts.savedNotes += 1;
+      }
+
+      for (const d of dumpsIn) {
+        const raw = String(d?.raw || "").trim().slice(0, 5000);
+        if (!raw) continue;
+        const date = isValidDateISO(String(d?.date)) ? String(d.date) : new Date().toISOString().slice(0, 10);
+        const dup = await tx.brainDump.findFirst({ where: { userId, raw, date } });
+        if (dup) { counts.skipped += 1; continue; }
+        await tx.brainDump.create({
+          data: { userId, raw, date, itemCount: Math.max(0, Math.round(Number(d?.itemCount) || 0)) }
+        });
+        counts.brainDumps += 1;
+      }
+
+      const routineIdMap = new Map();
+      for (const listType of ROUTINE_LIST_TYPES) {
+        const arr = combine(body.routines?.[listType], amb?.routines?.[listType]);
+        for (const item of arr) {
+          const label = String(item?.label || "").trim().slice(0, 160);
+          if (!label) continue;
+          const dup = await tx.routineItem.findFirst({ where: { userId, listType, label } });
+          if (dup) {
+            if (item?.id) routineIdMap.set(String(item.id), dup.id);
+            counts.skipped += 1;
+            continue;
+          }
+          const created = await tx.routineItem.create({
+            data: { userId, listType, label, color: String(item?.color || "#b87880").slice(0, 20) }
+          });
+          if (item?.id) routineIdMap.set(String(item.id), created.id);
+          counts.routineItems += 1;
+        }
+      }
+
+      const mapIds = (arr) => (Array.isArray(arr) ? arr.map((id) => routineIdMap.get(String(id)) || String(id)) : []);
+      for (const [date, log] of Object.entries(routineLogsIn)) {
+        if (!isValidDateISO(date) || !log || typeof log !== "object") continue;
+        const existingLog = await tx.routineLog.findUnique({ where: { userId_date: { userId, date } } });
+        if (existingLog) { counts.skipped += 1; continue; }
+        await tx.routineLog.create({
+          data: {
+            userId,
+            date,
+            morningIds: mapIds(log.morning),
+            nightIds: mapIds(log.night),
+            skincareAmIds: mapIds(log.skincareAM),
+            skincarePmIds: mapIds(log.skincarePM),
+            habitIds: mapIds(log.habits),
+            water: Math.max(0, Math.min(30, Math.round(Number(log.water || 0)))),
+            sleepHours: Math.max(0, Math.min(24, Number(log.sleepHours || 7.5))),
+            bedtime: String(log.bedtime || "23:00").slice(0, 10),
+            wakeTime: String(log.wakeTime || "06:30").slice(0, 10),
+            sleepQuality: Math.max(0, Math.min(5, Math.round(Number(log.sleepQuality || 0)))),
+            exerciseType: String(log.exercise?.type || "").slice(0, 40),
+            exerciseMinutes: Math.max(0, Math.min(600, Math.round(Number(log.exercise?.minutes || 0)))),
+            exerciseNote: String(log.exercise?.note || "").slice(0, 300)
+          }
+        });
+        counts.routineLogs += 1;
+      }
+
+      for (const g of goalsIn) {
+        const title = String(g?.title || "").trim().slice(0, 200);
+        if (!title) continue;
+        const timeframe = GOAL_TIMEFRAMES.includes(String(g?.timeframe)) ? String(g.timeframe) : "monthly";
+        const dup = await tx.goal.findFirst({ where: { userId, title, timeframe } });
+        if (dup) { counts.skipped += 1; continue; }
+        const subtasks = Array.isArray(g.subtasks)
+          ? g.subtasks.filter((s) => s && String(s.title || "").trim()).map((s, idx) => ({
+              title: String(s.title).trim().slice(0, 200),
+              done: Boolean(s.done),
+              sortOrder: idx
+            }))
+          : [];
+        await tx.goal.create({
+          data: {
+            userId,
+            title,
+            timeframe,
+            area: String(g?.area || "Personal").slice(0, 40),
+            targetDate: g?.targetDate && isValidDateISO(String(g.targetDate)) ? String(g.targetDate) : "",
+            why: String(g?.why || "").slice(0, 500),
+            subtasks: { create: subtasks }
+          }
+        });
+        counts.goals += 1;
+      }
+
+      for (const b of booksIn) {
+        const title = String(b?.title || "").trim().slice(0, 200);
+        if (!title) continue;
+        const author = String(b?.author || "").trim().slice(0, 120);
+        const dup = await tx.book.findFirst({ where: { userId, title, author } });
+        if (dup) { counts.skipped += 1; continue; }
+        const totalPages = Math.max(1, Math.min(10000, Math.round(Number(b?.totalPages) || 280)));
+        await tx.book.create({
+          data: {
+            userId,
+            title,
+            author,
+            genre: String(b?.genre || "").trim().slice(0, 60),
+            status: BOOK_STATUSES.includes(String(b?.status)) ? String(b.status) : "to-read",
+            totalPages,
+            currentPage: Math.max(0, Math.min(totalPages, Math.round(Number(b?.currentPage) || 0))),
+            rating: Math.max(0, Math.min(5, Math.round(Number(b?.rating) || 0))),
+            cover: String(b?.cover || "").slice(0, 200),
+            notes: String(b?.notes || "").slice(0, 2000),
+            completedDate: b?.completedDate && isValidDateISO(String(b.completedDate)) ? String(b.completedDate) : ""
+          }
+        });
+        counts.books += 1;
+      }
+
+      const supIdMap = new Map();
+      for (const s of supsIn) {
+        const name = String(s?.name || "").trim().slice(0, 120);
+        if (!name) continue;
+        const timing = String(s?.timing || "Morning").slice(0, 40);
+        const dup = await tx.supplement.findFirst({ where: { userId, name, timing } });
+        if (dup) {
+          if (s?.id) supIdMap.set(String(s.id), dup.id);
+          counts.skipped += 1;
+          continue;
+        }
+        const created = await tx.supplement.create({
+          data: {
+            userId,
+            name,
+            dosage: String(s?.dosage || "Daily").trim().slice(0, 60),
+            timing,
+            time: String(s?.time || "08:00").slice(0, 10)
+          }
+        });
+        if (s?.id) supIdMap.set(String(s.id), created.id);
+        counts.supplements += 1;
+      }
+
+      for (const [date, w] of Object.entries(wellnessLogsIn)) {
+        if (!isValidDateISO(date) || !w || typeof w !== "object") continue;
+        const existingW = await tx.wellnessLog.findUnique({ where: { userId_date: { userId, date } } });
+        if (existingW) { counts.skipped += 1; continue; }
+        await tx.wellnessLog.create({
+          data: {
+            userId,
+            date,
+            mood: String(w.mood || "").slice(0, 40),
+            energy: Math.max(1, Math.min(5, Math.round(Number(w.energy || 3)))),
+            stress: Math.max(1, Math.min(5, Math.round(Number(w.stress || 2)))),
+            symptoms: Array.isArray(w.symptoms) ? w.symptoms.map(String).slice(0, 30) : [],
+            note: String(w.note || "").slice(0, 1000)
+          }
+        });
+        counts.wellnessLogs += 1;
+      }
+
+      for (const ftx of finTxIn) {
+        const title = String(ftx?.title || "").trim().slice(0, 160);
+        const amt = Number(ftx?.amount);
+        const date = String(ftx?.date || "");
+        if (!title || !Number.isFinite(amt) || amt <= 0 || !isValidDateISO(date)) continue;
+        const type = ftx?.type === "income" ? "income" : "expense";
+        const amount = Math.round(amt * 100) / 100;
+        const dup = await tx.financialTransaction.findFirst({ where: { userId, title, type, amount, date } });
+        if (dup) { counts.skipped += 1; continue; }
+        await tx.financialTransaction.create({
+          data: {
+            userId,
+            title,
+            type,
+            amount,
+            category: String(ftx?.category || "Other").slice(0, 60),
+            date,
+            method: String(ftx?.method || "Card").slice(0, 20),
+            recurring: Boolean(ftx?.recurring),
+            note: String(ftx?.note || "").slice(0, 500)
+          }
+        });
+        counts.transactions += 1;
+      }
+
+      for (const sg of finSavIn) {
+        const title = String(sg?.title || "").trim().slice(0, 140);
+        const target = Number(sg?.target);
+        const saved = Math.max(0, Number(sg?.saved || 0));
+        if (!title || !Number.isFinite(target) || target <= 0) continue;
+        const targetAmt = Math.round(target * 100) / 100;
+        const dup = await tx.savingsGoal.findFirst({ where: { userId, title, target: targetAmt } });
+        if (dup) { counts.skipped += 1; continue; }
+        const createdGoal = await tx.savingsGoal.create({
+          data: {
+            userId,
+            title,
+            target: targetAmt,
+            targetDate: sg?.targetDate && isValidDateISO(String(sg.targetDate)) ? String(sg.targetDate) : "",
+            note: String(sg?.note || "").slice(0, 500)
+          }
+        });
+        if (saved > 0) {
+          await tx.savingsContribution.create({
+            data: {
+              goalId: createdGoal.id,
+              userId,
+              amount: Math.round(saved * 100) / 100,
+              date: new Date().toISOString().slice(0, 10),
+              note: "Imported from local storage"
+            }
+          });
+        }
+        counts.savingsGoals += 1;
+      }
+
+      for (const bl of finBillIn) {
+        const title = String(bl?.title || "").trim().slice(0, 140);
+        const amount = Number(bl?.amount);
+        if (!title || !Number.isFinite(amount) || amount < 0) continue;
+        const dueDay = Math.max(1, Math.min(31, Math.round(Number(bl?.dueDay) || 15)));
+        const dup = await tx.bill.findFirst({ where: { userId, title, dueDay } });
+        if (dup) { counts.skipped += 1; continue; }
+        await tx.bill.create({
+          data: {
+            userId,
+            title,
+            amount: Math.round(amount * 100) / 100,
+            dueDay,
+            paidMonths: Array.isArray(bl?.paidMonths) ? bl.paidMonths.filter((m) => /^\d{4}-\d{2}$/.test(String(m))) : []
+          }
+        });
+        counts.bills += 1;
+      }
+    });
+
+    return res.json({ ok: true, counts });
   } catch (err) {
     return next(err);
   }

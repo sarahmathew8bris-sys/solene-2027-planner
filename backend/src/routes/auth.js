@@ -62,10 +62,19 @@ router.post("/register", authLimiter, requireCsrf, async (req, res, next) => {
         }
       });
 
+      const now = new Date();
+      const activeDay = now.toISOString().slice(0, 10);
+      const dayOfWeek = now.getUTCDay();
+      const diffToMon = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+      const mon = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + diffToMon));
+      const weekStart = mon.toISOString().slice(0, 10);
+
       const preferences = await tx.userPreference.create({
         data: {
           userId: user.id,
-          userName: name
+          userName: name,
+          activeDay,
+          weekStart
         }
       });
 

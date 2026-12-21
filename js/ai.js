@@ -1,5 +1,5 @@
 /* ==========================================================================
-   LifeSync 2027 — Client-Side AI Brain Dump Parser, Auto-Scheduler & Voice Input
+   LifeSync — Client-Side AI Brain Dump Parser, Auto-Scheduler & Voice Input
    ========================================================================== */
 
 (function (global) {

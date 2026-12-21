@@ -1,5 +1,5 @@
 /* ==========================================================================
-   LifeSync 2027 — Cookie-Based Authentication UI & Session Client
+   LifeSync — Cookie-Based Authentication UI & Session Client
    ========================================================================== */
 
 (function (global) {
@@ -78,15 +78,15 @@
           </span>
           <span class="brand-text">
             <span class="brand-name">LifeSync</span>
-            <span class="brand-sub">2027 Sanctuary</span>
+            <span class="brand-sub">Your life, organized</span>
           </span>
         </div>
 
         <h1 class="auth-title">${isRegister ? "Create your <em>sanctuary</em>" : "Welcome back to <em>calm</em>"}</h1>
         <p class="auth-subtitle">
           ${isRegister
-            ? "Set up your private space for mindful planning, routines, wellness, and finances."
-            : "Sign in to open your 2027 planner, daily rituals, and financial tracker."}
+            ? "Your life, organized in one place — planning, routines, wellness, and finances."
+            : "Your life, organized in one place. Sign in to open your planner and financial tracker."}
         </p>
 
         <div class="tabs mt-3 mb-2" style="width:100%;display:grid;grid-template-columns:1fr 1fr" role="tablist" aria-label="Authentication mode">

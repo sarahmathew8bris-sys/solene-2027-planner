@@ -1,5 +1,5 @@
 /* ==========================================================================
-   LifeSync 2027 — View Renderers (Dashboard + 7 Core Planner Modules)
+   LifeSync — View Renderers (Dashboard + 7 Core Planner Modules)
    ========================================================================== */
 
 (function (global) {
@@ -159,7 +159,7 @@
             <span class="stat-sub">${habit.done}/${habit.total} checked today</span>
           </div>
           <div class="stat-tile">
-            <span class="stat-label">2027 reading</span>
+            <span class="stat-label">Yearly reading</span>
             <span class="stat-num">${booksDone}<span style="font-size:1.1rem;color:var(--ink-muted)">/${state.meta.readingGoal2027}</span></span>
             <span class="stat-sub">${booksReading} currently reading</span>
           </div>
@@ -381,7 +381,7 @@
                 <span class="pill pill-rose">Smart Auto-Sort</span>
               </div>
 
-              <textarea id="dump-textarea" class="dump-textarea" placeholder="What is sitting on your mind for 2027?&#10;&#10;Try: &quot;Book dentist on Thursday morning, buy linen sheets, read The Comfort Book, goal: save for autumn trip to Kyoto, idea: cozy pasta night with friends&quot;">${esc(ui.dumpDraft || "")}</textarea>
+              <textarea id="dump-textarea" class="dump-textarea" placeholder="What is sitting on your mind?&#10;&#10;Try: &quot;Book dentist on Thursday morning, buy linen sheets, read The Comfort Book, goal: save for autumn trip to Kyoto, idea: cozy pasta night with friends&quot;">${esc(ui.dumpDraft || "")}</textarea>
 
               <div class="dump-toolbar">
                 <div class="flex-wrap-gap">
@@ -666,7 +666,7 @@
             <span class="pill ${pct === 100 && items.length ? "pill-sage" : "pill-rose"}">${pct}%</span>
           </div>
           <div class="task-list">
-            ${items.map((item) => {
+            ${items.length ? items.map((item) => {
               const checked = doneList.includes(item.id);
               return `
                 <div class="task-row ${checked ? "done" : ""}" style="align-items:center;padding:10px 12px">
@@ -674,7 +674,7 @@
                   <div class="task-body"><div class="task-title" style="font-size:0.88rem">${esc(item.label)}</div></div>
                   <button class="icon-btn danger" style="width:28px;height:28px" data-action="delete-routine-item" data-list="${listKey}" data-id="${item.id}" aria-label="Remove step">${trashIcon()}</button>
                 </div>`;
-            }).join("")}
+            }).join("") : `<div class="empty-state" style="padding:14px">Add your first gentle step below.</div>`}
           </div>
           <form class="inline-add-row mt-2" data-form="add-routine-item" data-list="${listKey}">
             <input class="input" style="padding:8px 12px;font-size:0.84rem" name="label" placeholder="Add step…" required />
@@ -805,7 +805,7 @@
                 </tr>
               </thead>
               <tbody>
-                ${r.habits.map((h) => `
+                ${r.habits.length ? r.habits.map((h) => `
                   <tr>
                     <td style="font-weight:500;font-size:0.9rem;white-space:nowrap">${esc(h.label)}</td>
                     ${weekDates.map((d) => {
@@ -814,7 +814,7 @@
                     }).join("")}
                     <td><span class="pill pill-rose">${calcStreak(h.id)}d</span></td>
                     <td><button class="icon-btn danger" style="width:28px;height:28px" data-action="delete-habit" data-id="${h.id}" aria-label="Delete habit">${trashIcon()}</button></td>
-                  </tr>`).join("")}
+                  </tr>`).join("") : `<tr><td colspan="10"><div class="empty-state">Add a daily habit below to begin tracking your streaks.</div></td></tr>`}
               </tbody>
             </table>
           </div>
@@ -991,7 +991,7 @@
       <div class="view-enter">
         <header class="page-header">
           <div>
-            <p class="page-eyebrow">2027 Reading Sanctuary</p>
+            <p class="page-eyebrow">Reading Sanctuary</p>
             <h1 class="page-title">Books <em>Tracker</em></h1>
             <p class="page-subtitle">Curate your to-read shelf, linger in your current reads, and preserve favorite quotes and reflections.</p>
           </div>
@@ -1005,7 +1005,7 @@
             <div style="display:flex;align-items:center;gap:18px">
               ${ringSVG(goalPct, 78, 6, true, "var(--rose)")}
               <div>
-                <h2 class="card-title">2027 Reading Goal</h2>
+                <h2 class="card-title">Yearly Reading Goal</h2>
                 <p class="text-secondary text-sm mt-1"><strong>${totalCompleted}</strong> of <strong>${goal}</strong> books completed · ${state.books.filter((b) => b.status === "reading").length} reading · ${state.books.filter((b) => b.status === "to-read").length} on TBR shelf</p>
               </div>
             </div>
@@ -1067,7 +1067,7 @@
                   </div>
                 </div>
               </article>`;
-          }).join("") : `<div class="empty-state" style="grid-column:1/-1"><strong>Quiet shelf</strong>Add a book you're dreaming of reading in 2027.</div>`}
+          }).join("") : `<div class="empty-state" style="grid-column:1/-1"><strong>Quiet shelf</strong>Add a book you're dreaming of reading.</div>`}
         </div>
       </div>
     `;
@@ -1085,7 +1085,7 @@
         <header class="page-header">
           <div>
             <p class="page-eyebrow">Intentional Growth</p>
-            <h1 class="page-title">2027 <em>Goals</em></h1>
+            <h1 class="page-title">Your <em>Goals</em></h1>
             <p class="page-subtitle">Break meaningful visions into small, kind steps and send any milestone straight into your weekly planner.</p>
           </div>
           <div class="header-actions">
@@ -1095,7 +1095,7 @@
 
         <div class="tabs mb-2" style="margin-bottom:20px" role="tablist" aria-label="Goal timeframe">
           <button class="tab-btn ${filter === "all" ? "active" : ""}" data-goal-filter="all" type="button">All (${state.goals.length})</button>
-          <button class="tab-btn ${filter === "yearly" ? "active" : ""}" data-goal-filter="yearly" type="button">Yearly 2027</button>
+          <button class="tab-btn ${filter === "yearly" ? "active" : ""}" data-goal-filter="yearly" type="button">Yearly</button>
           <button class="tab-btn ${filter === "monthly" ? "active" : ""}" data-goal-filter="monthly" type="button">Monthly</button>
           <button class="tab-btn ${filter === "weekly" ? "active" : ""}" data-goal-filter="weekly" type="button">Weekly</button>
         </div>
@@ -1105,7 +1105,7 @@
             const total = g.subtasks.length;
             const done = g.subtasks.filter((s) => s.done).length;
             const pct = total ? Math.round((done / total) * 100) : 0;
-            const tfLabel = g.timeframe === "yearly" ? "2027 Yearly" : g.timeframe === "monthly" ? "Monthly" : "Weekly";
+            const tfLabel = g.timeframe === "yearly" ? "Yearly" : g.timeframe === "monthly" ? "Monthly" : "Weekly";
             return `
               <article class="goal-card">
                 <div class="flex-between" style="align-items:flex-start;gap:10px">
@@ -1197,7 +1197,7 @@
           <div>
             <p class="page-eyebrow">Mindful Money</p>
             <h1 class="page-title">Financial <em>Tracker</em></h1>
-            <p class="page-subtitle">Stay aware of your income, spending, monthly bills, and 2027 savings dreams without spreadsheet stress.</p>
+            <p class="page-subtitle">Stay aware of your income, spending, monthly bills, and savings dreams without spreadsheet stress.</p>
           </div>
           <div class="header-actions">
             <select class="select" id="finance-currency-select" style="width:auto;padding:8px 14px;border-radius:var(--radius-pill);font-size:0.84rem" aria-label="Currency">
@@ -1285,7 +1285,7 @@
             <section class="card">
               <div class="card-head">
                 <div>
-                  <h2 class="card-title">2027 Savings Goals</h2>
+                  <h2 class="card-title">Savings Goals</h2>
                   <p class="card-kicker">Set aside little by little for what brings joy</p>
                 </div>
                 <button class="btn btn-soft btn-sm" data-action="open-savings-modal" type="button">${plusIcon()} Goal</button>
@@ -1368,7 +1368,7 @@
                 <span class="pill ${paidBillsCount === fin.bills.length && fin.bills.length ? "pill-sage" : "pill-amber"}">${paidBillsCount}/${fin.bills.length}</span>
               </div>
               <div class="task-list">
-                ${fin.bills.map((bl) => {
+                ${fin.bills.length ? fin.bills.map((bl) => {
                   const paid = (bl.paidMonths || []).includes(viewMonth);
                   return `
                     <div class="task-row ${paid ? "done" : ""}" style="align-items:center;padding:10px 12px">
@@ -1379,7 +1379,7 @@
                       </div>
                       <button class="icon-btn danger" style="width:26px;height:26px" data-action="delete-bill" data-id="${bl.id}" aria-label="Delete bill">${trashIcon()}</button>
                     </div>`;
-                }).join("")}
+                }).join("") : `<div class="empty-state" style="padding:14px">Add a recurring bill or subscription below.</div>`}
               </div>
               <form class="form-stack mt-2" data-form="add-bill" style="gap:8px">
                 <input class="input" style="padding:8px 12px;font-size:0.84rem" name="title" placeholder="Bill name (e.g. Electricity)" required />

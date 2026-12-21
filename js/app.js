@@ -1,5 +1,5 @@
 /* ==========================================================================
-   LifeSync 2027 — Application Controller, Event Wiring & Modals
+   LifeSync — Application Controller, Event Wiring & Modals
    ========================================================================== */
 
 (function () {
@@ -9,6 +9,7 @@
   const esc = S.escapeHTML;
 
   let state = S.createEmptyState();
+  let currentUserId = null;
   let pgFinance = {
     viewMonth: (state.meta.activeDay || "2027-01-05").slice(0, 7),
     monthlyBudget: 0,
@@ -46,6 +47,12 @@
 
   function persist() {
     serenityEl.innerHTML = V.renderSidebarSerenity(state);
+    const yrPill = document.getElementById("mobile-year-pill");
+    if (yrPill) yrPill.textContent = (state.meta.activeDay || new Date().toISOString().slice(0, 10)).slice(0, 4);
+    const uid = window.LifeSyncAuth?.getUser()?.id;
+    if (uid && window.LifeSyncMigration) {
+      window.LifeSyncMigration.saveCache(uid, state, pgFinance);
+    }
   }
 
   async function api(url, options = {}) {
@@ -86,7 +93,11 @@
       ui.routineDay = state.meta.activeDay;
       ui.healthDay = state.meta.activeDay;
       ui.mobileWeekDay = state.meta.activeDay;
-      pgFinance.viewMonth = (state.meta.activeDay || "2027-01-05").slice(0, 7);
+      pgFinance.viewMonth = (state.meta.activeDay || new Date().toISOString().slice(0, 10)).slice(0, 7);
+      const uid = window.LifeSyncAuth?.getUser()?.id;
+      if (uid && window.LifeSyncMigration) {
+        window.LifeSyncMigration.saveCache(uid, state, pgFinance);
+      }
       render();
     } catch (err) {
       handleApiError(err, "Could not load planner data.");
@@ -141,6 +152,10 @@
       pgFinance.loaded = true;
       pgFinance.loading = false;
       pgFinance.error = "";
+      const uid = window.LifeSyncAuth?.getUser()?.id;
+      if (uid && window.LifeSyncMigration) {
+        window.LifeSyncMigration.saveCache(uid, state, pgFinance);
+      }
       render();
     } catch (err) {
       pgFinance.loading = false;
@@ -168,6 +183,8 @@
 
   function render() {
     serenityEl.innerHTML = V.renderSidebarSerenity(state);
+    const yrPill = document.getElementById("mobile-year-pill");
+    if (yrPill) yrPill.textContent = (state.meta.activeDay || new Date().toISOString().slice(0, 10)).slice(0, 4);
     updateNavHighlight();
 
     switch (ui.view) {
@@ -727,7 +744,7 @@
           <label class="field">
             <span class="field-label">Timeframe</span>
             <select class="select" name="timeframe">
-              <option value="yearly" ${goal?.timeframe === "yearly" ? "selected" : ""}>Yearly 2027</option>
+              <option value="yearly" ${goal?.timeframe === "yearly" ? "selected" : ""}>Yearly</option>
               <option value="monthly" ${!goal || goal.timeframe === "monthly" ? "selected" : ""}>Monthly</option>
               <option value="weekly" ${goal?.timeframe === "weekly" ? "selected" : ""}>Weekly</option>
             </select>
@@ -742,7 +759,7 @@
         </div>
         <label class="field">
           <span class="field-label">Target date</span>
-          <input class="input" type="date" name="targetDate" value="${isEdit ? esc(goal.targetDate || "") : "2027-01-31"}" />
+          <input class="input" type="date" name="targetDate" value="${isEdit ? esc(goal.targetDate || "") : esc(state.meta.activeDay || new Date().toISOString().slice(0, 10))}" />
         </label>
         <label class="field">
           <span class="field-label">Why this matters</span>
@@ -855,7 +872,7 @@
         </div>
         <label class="field">
           <span class="field-label">Target date</span>
-          <input class="input" type="date" name="targetDate" value="${isEdit ? esc(sg.targetDate || "") : "2027-12-31"}" />
+          <input class="input" type="date" name="targetDate" value="${isEdit ? esc(sg.targetDate || "") : `${(state.meta.activeDay || new Date().toISOString().slice(0, 10)).slice(0, 4)}-12-31`}" />
         </label>
         <label class="field">
           <span class="field-label">Note</span>
@@ -907,7 +924,7 @@
             <input class="input" type="number" min="4" max="16" name="waterGoal" value="${state.meta.waterGoal || 8}" />
           </label>
           <label class="field">
-            <span class="field-label">2027 reading goal (books)</span>
+            <span class="field-label">Yearly reading goal (books)</span>
             <input class="input" type="number" min="1" max="200" name="readingGoal2027" value="${state.meta.readingGoal2027 || 24}" />
           </label>
         </div>
@@ -920,6 +937,13 @@
           <p class="text-xs text-muted mb-2">Your planner entries are synced securely to your LifeSync account.</p>
           <div class="flex-wrap-gap">
             <button class="btn btn-outline btn-sm" id="export-json-btn" type="button">Export JSON Backup</button>
+            ${(() => {
+              const audit = window.LifeSyncMigration?.auditLocalStorage();
+              if (audit && (audit.counts.genuine > 0 || audit.counts.ambiguous > 0)) {
+                return `<button class="btn btn-soft btn-sm" id="open-migration-btn" type="button">Import Legacy Local Data</button>`;
+              }
+              return "";
+            })()}
           </div>
         </div>
         <div class="modal-footer">
@@ -1066,12 +1090,47 @@
       return;
     }
 
+    if (e.target.closest("#open-migration-btn")) {
+      const audit = window.LifeSyncMigration?.auditLocalStorage();
+      if (!audit) return;
+      openModal(`
+        <div class="modal-head">
+          <h2 class="modal-title" id="modal-title">Legacy Local Data</h2>
+          <button class="icon-btn" data-action="close-modal" type="button" aria-label="Close">✕</button>
+        </div>
+        <form id="migration-modal-form" class="form-stack">
+          <p class="text-sm text-secondary">We audited your browser's local storage (<code>${esc(audit.sourceKey)}</code>) and separated your personal entries from sample demo data.</p>
+          <div class="card-soft" style="padding:12px 14px;display:flex;flex-direction:column;gap:6px">
+            <div class="flex-between text-sm"><span>Genuine user records</span><strong>${audit.counts.genuine}</strong></div>
+            <div class="flex-between text-sm"><span>Ambiguous records</span><strong>${audit.counts.ambiguous}</strong></div>
+            <div class="flex-between text-xs text-muted"><span>Seeded demo records (auto-skipped)</span><span>${audit.counts.seeded}</span></div>
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+            <input type="checkbox" name="includeGenuine" checked />
+            <span class="text-sm">Import genuine user records (${audit.counts.genuine})</span>
+          </label>
+          ${audit.counts.ambiguous > 0 ? `
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+              <input type="checkbox" name="includeAmbiguous" />
+              <span class="text-sm">Also import ambiguous records (${audit.counts.ambiguous})</span>
+            </label>
+          ` : ""}
+          <p class="text-xs text-muted">Menstrual-cycle settings or logs are excluded and will never be imported. Your original localStorage backup remains untouched.</p>
+          <div class="modal-footer">
+            <button class="btn btn-outline" data-action="close-modal" type="button">Cancel</button>
+            <button class="btn btn-primary" type="submit">Import Selected</button>
+          </div>
+        </form>
+      `);
+      return;
+    }
+
     if (e.target.closest("#export-json-btn")) {
       const blob = new Blob([JSON.stringify({ ...state, finance: pgFinance }, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `lifesync-2027-backup-${state.meta.activeDay}.json`;
+      a.download = `lifesync-backup-${state.meta.activeDay}.json`;
       a.click();
       URL.revokeObjectURL(url);
       toast("Backup exported gently as JSON.", "sage");
@@ -1500,7 +1559,7 @@
             toast("Book notes saved.");
           } else if (res.book) {
             state.books.unshift(res.book);
-            toast("Book added to your 2027 shelf.", "sage");
+            toast("Book added to your shelf.", "sage");
           }
           persist(); closeModal(); render();
         })
@@ -1538,6 +1597,33 @@
           persist(); closeModal(); render();
         })
         .catch((err) => handleApiError(err, "Could not save goal."))
+        .finally(() => { if (submitBtn) submitBtn.disabled = false; });
+      return;
+    }
+
+    if (form.id === "migration-modal-form") {
+      e.preventDefault();
+      const submitBtn = form.querySelector('[type="submit"]');
+      const fd = new FormData(form);
+      const includeGenuine = Boolean(fd.get("includeGenuine"));
+      const includeAmbiguous = Boolean(fd.get("includeAmbiguous"));
+      const audit = window.LifeSyncMigration?.auditLocalStorage();
+      if (!audit || (!includeGenuine && !includeAmbiguous)) {
+        closeModal();
+        return;
+      }
+      const payload = window.LifeSyncMigration.buildImportPayload(audit, { includeGenuine, includeAmbiguous });
+      if (submitBtn) submitBtn.disabled = true;
+      api("/api/planner/import-legacy", {
+        method: "POST",
+        body: JSON.stringify(payload)
+      })
+        .then(async () => {
+          closeModal();
+          await Promise.all([loadPlannerFromServer(), loadFinanceFromServer()]);
+          toast("Legacy local records imported into your LifeSync account.", "sage");
+        })
+        .catch((err) => handleApiError(err, "Could not import legacy data."))
         .finally(() => { if (submitBtn) submitBtn.disabled = false; });
       return;
     }
@@ -1790,6 +1876,16 @@
   if (window.LifeSyncAuth) {
     window.LifeSyncAuth.boot({
       onAuthenticated(session) {
+        currentUserId = session?.user?.id || null;
+        const cached = currentUserId && window.LifeSyncMigration
+          ? window.LifeSyncMigration.loadCache(currentUserId)
+          : null;
+        if (cached?.planner) {
+          state = cached.planner;
+        }
+        if (cached?.finance) {
+          pgFinance = { ...pgFinance, ...cached.finance, loading: false, error: "" };
+        }
         if (session?.user?.name) {
           state.meta.userName = session.user.name;
         }
@@ -1801,6 +1897,10 @@
         loadFinanceFromServer();
       },
       onLoggedOut() {
+        if (currentUserId && window.LifeSyncMigration) {
+          window.LifeSyncMigration.clearCache(currentUserId);
+        }
+        currentUserId = null;
         state = S.createEmptyState();
         pgFinance = {
           viewMonth: (state.meta.activeDay || "2027-01-05").slice(0, 7),
