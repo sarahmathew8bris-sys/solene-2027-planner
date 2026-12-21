@@ -3,7 +3,13 @@ const path = require("path");
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
+const cookieParser = require("cookie-parser");
 const prisma = require("./db");
+const { ensureCsrfCookie } = require("./middleware/auth");
+const authRoutes = require("./routes/auth");
+const accountRoutes = require("./routes/account");
+const financeRoutes = require("./routes/finance");
+const plannerRoutes = require("./routes/planner");
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
@@ -20,6 +26,8 @@ app.use(
   })
 );
 app.use(express.json({ limit: "2mb" }));
+app.use(cookieParser());
+app.use(ensureCsrfCookie);
 
 // Health-check endpoint verifying Express and PostgreSQL connectivity
 app.get("/api/health", async (req, res) => {
@@ -41,9 +49,21 @@ app.get("/api/health", async (req, res) => {
   }
 });
 
+app.use("/api/auth", authRoutes);
+app.use("/api/account", accountRoutes);
+app.use("/api/finance", financeRoutes);
+app.use("/api/planner", plannerRoutes);
+
 // Serve static frontend files from repository root without altering frontend
 const frontendRoot = path.resolve(__dirname, "..", "..");
 app.use(express.static(frontendRoot));
+
+// Safe error handler — never leak secrets, stack traces, or credentials
+app.use((err, req, res, next) => {
+  console.error("Server error:", err.message || "Unexpected error");
+  if (res.headersSent) return next(err);
+  return res.status(500).json({ error: "Something went wrong. Please try again." });
+});
 
 if (require.main === module) {
   app.listen(PORT, () => {

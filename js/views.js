@@ -96,7 +96,9 @@
     const log = S.getDayRoutineLog(state, activeDay);
     const booksDone = state.books.filter((b) => b.status === "completed").length;
     const booksReading = state.books.filter((b) => b.status === "reading").length;
-    const cycle = S.getCycleInfo(state, activeDay);
+    const todayWellness = state.health?.wellnessLogs?.[activeDay];
+    const supDoneToday = (state.health?.supplementLogs?.[activeDay] || []).length;
+    const supTotal = (state.health?.supplements || []).length;
 
     const deadlines = state.tasks
       .filter((t) => t.deadline && !t.completed)
@@ -162,9 +164,9 @@
             <span class="stat-sub">${booksReading} currently reading</span>
           </div>
           <div class="stat-tile">
-            <span class="stat-label">Cycle phase</span>
-            <span class="stat-num" style="font-size:1.6rem">${esc(cycle.phase)}</span>
-            <span class="stat-sub">${cycle.cycleDay ? `Day ${cycle.cycleDay} · next in ${cycle.daysUntil}d` : "Set cycle start"}</span>
+            <span class="stat-label">Wellness check-in</span>
+            <span class="stat-num" style="font-size:1.6rem">${esc(todayWellness?.mood || "Calm")}</span>
+            <span class="stat-sub">${supTotal ? `${supDoneToday}/${supTotal} supplements today` : `Energy ${todayWellness?.energy ?? 3}/5`}</span>
           </div>
         </section>
 
@@ -830,39 +832,9 @@
      ------------------------------------------------------------------------ */
   function renderHealth(state, ui) {
     const activeDay = state.meta.activeDay;
+    const weekDates = S.getWeekDates(state.meta.weekStart);
     const selDay = ui.healthDay || activeDay;
-    const viewMonth = state.health.viewMonth || "2027-01";
-    const [yr, mo] = viewMonth.split("-").map(Number);
-    const firstDate = new Date(yr, mo - 1, 1);
-    const daysInMonth = new Date(yr, mo, 0).getDate();
-    const startOffset = (firstDate.getDay() + 6) % 7; // Mon=0
-    const monthLabel = firstDate.toLocaleDateString("en-US", { month: "long", year: "numeric" });
 
-    const cycle = S.getCycleInfo(state, activeDay);
-    const cycleLen = cycle.cycleLen || Number(state.meta.cycleLength) || 28;
-    const periodLen = cycle.periodLen || Number(state.meta.periodLength) || 5;
-    const ovDay = Math.round(cycleLen / 2);
-
-    const cells = [];
-    for (let i = 0; i < startOffset; i++) cells.push(`<div class="cal-cell empty"></div>`);
-    for (let day = 1; day <= daysInMonth; day++) {
-      const iso = `${yr}-${String(mo).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-      const logged = state.health.periodDates[iso];
-      let cls = "";
-      if (logged) {
-        cls = "period";
-      } else if (state.health.lastPeriodStart) {
-        const diff = S.diffDaysISO(iso, state.health.lastPeriodStart);
-        const mod = ((diff % cycleLen) + cycleLen) % cycleLen + 1;
-        if (diff >= 0 && mod <= periodLen) cls = "predicted";
-        else if (mod >= ovDay - 1 && mod <= ovDay + 1) cls = "ovulation";
-        else if (mod > periodLen && mod < ovDay - 1) cls = "follicular";
-      }
-      if (iso === selDay) cls += " selected";
-      cells.push(`<button class="cal-cell ${cls}" data-action="select-health-day" data-day="${iso}" type="button">${day}</button>`);
-    }
-
-    const selFlow = state.health.periodDates[selDay] || "none";
     const supDoneList = state.health.supplementLogs[selDay] || [];
     const wellness = S.getDayWellness(state, selDay);
     const moods = ["Calm", "Joyful", "Energized", "Grateful", "Tired", "Sensitive", "Stressed"];
@@ -883,112 +855,79 @@
           <div>
             <p class="page-eyebrow">Body & Balance</p>
             <h1 class="page-title">Health <em>Tracker</em></h1>
-            <p class="page-subtitle">Gentle menstrual cycle awareness, daily supplements, and emotional wellness reflections in one calm place.</p>
+            <p class="page-subtitle">Daily supplements, energy awareness, and emotional wellness reflections in one calm place.</p>
+          </div>
+          <div class="tabs" aria-label="Select health day">
+            ${weekDates.map((d) => `
+              <button class="tab-btn ${d === selDay ? "active" : ""}" data-health-day="${d}" type="button">${S.formatDayName(d, "short").slice(0, 3)} ${Number(d.slice(8))}</button>`).join("")}
           </div>
         </header>
 
         <div class="grid-2">
-          <!-- Menstrual Cycle Tracker -->
+          <!-- Supplements & Reminders -->
           <section class="card">
             <div class="card-head">
               <div>
-                <h2 class="card-title">Menstrual Cycle</h2>
-                <p class="card-kicker">${cycle.cycleDay ? `Cycle day ${cycle.cycleDay} · ${cycle.phase} phase` : "Set last period start"}</p>
+                <h2 class="card-title">Supplement Reminders</h2>
+                <p class="card-kicker">${supDoneList.length} of ${state.health.supplements.length} taken on ${esc(S.formatShortDate(selDay))}</p>
               </div>
-              <div class="week-switcher" style="padding:2px">
-                <button class="icon-btn" style="width:28px;height:28px" id="cycle-prev-mo" type="button" aria-label="Previous month">‹</button>
-                <span class="text-sm" style="padding:0 8px;font-weight:500">${esc(monthLabel)}</span>
-                <button class="icon-btn" style="width:28px;height:28px" id="cycle-next-mo" type="button" aria-label="Next month">›</button>
+              <span class="pill pill-sage">${state.health.supplements.length ? Math.round((supDoneList.length / state.health.supplements.length) * 100) : 0}%</span>
+            </div>
+            <div class="task-list">
+              ${state.health.supplements.length ? state.health.supplements.map((sup) => {
+                const checked = supDoneList.includes(sup.id);
+                return `
+                  <div class="task-row ${checked ? "done" : ""}" style="align-items:center">
+                    <button class="check-btn ${checked ? "checked sage" : ""}" data-action="toggle-supplement" data-id="${sup.id}" data-day="${selDay}" aria-label="Toggle supplement">${checked ? checkIcon() : ""}</button>
+                    <div class="task-body">
+                      <div class="task-title">${esc(sup.name)} <span class="text-muted text-xs">· ${esc(sup.dosage)}</span></div>
+                      <div class="task-meta">
+                        <span class="pill pill-rose">${esc(sup.timing)}</span>
+                        ${sup.time ? `<span>Remind at ${esc(sup.time)}</span>` : ""}
+                      </div>
+                    </div>
+                    <button class="icon-btn danger" data-action="delete-supplement" data-id="${sup.id}" aria-label="Delete supplement">${trashIcon()}</button>
+                  </div>`;
+              }).join("") : `<div class="empty-state">Add your daily vitamins or supplements below.</div>`}
+            </div>
+            <form class="form-grid mt-2" data-form="add-supplement">
+              <input class="input" style="padding:8px 12px;font-size:0.84rem" name="name" placeholder="Supplement name…" required />
+              <input class="input" style="padding:8px 12px;font-size:0.84rem" name="dosage" placeholder="Dosage (e.g. 500 mg)" />
+              <select class="select" style="padding:8px 12px;font-size:0.84rem" name="timing">
+                <option>Morning</option>
+                <option>With Lunch</option>
+                <option>Afternoon</option>
+                <option>Evening</option>
+                <option>Bedtime</option>
+              </select>
+              <div class="inline-add-row">
+                <input class="input" style="padding:8px 10px;font-size:0.84rem" type="time" name="time" value="08:00" />
+                <button class="btn btn-primary btn-sm" type="submit">Add</button>
               </div>
-            </div>
-
-            <div class="cycle-calendar-grid">
-              ${["M", "T", "W", "T", "F", "S", "S"].map((d) => `<div class="cal-dow">${d}</div>`).join("")}
-              ${cells.join("")}
-            </div>
-
-            <div class="legend-row">
-              <span class="legend-item"><span class="legend-swatch" style="background:#e9b9be"></span>Period</span>
-              <span class="legend-item"><span class="legend-swatch" style="background:var(--blush);border:1px dashed var(--rose-soft)"></span>Predicted</span>
-              <span class="legend-item"><span class="legend-swatch" style="background:var(--sage-soft)"></span>Follicular</span>
-              <span class="legend-item"><span class="legend-swatch" style="background:#f5ebe0;border:1px solid var(--terracotta)"></span>Ovulation</span>
-            </div>
-
-            <div class="card-soft mt-2" style="padding:14px 16px">
-              <div class="flex-between mb-2" style="margin-bottom:8px">
-                <strong class="text-sm">Log for ${esc(S.formatShortDate(selDay))}</strong>
-                <button class="btn btn-soft btn-sm" data-action="set-period-start" data-day="${selDay}" type="button">Mark cycle day 1</button>
-              </div>
-              <div class="mood-grid">
-                ${["none", "spotting", "light", "medium", "heavy"].map((fl) => `
-                  <button class="mood-pill ${selFlow === fl ? "active" : ""}" style="padding:5px 12px;font-size:0.78rem;text-transform:capitalize" data-action="set-flow" data-day="${selDay}" data-flow="${fl}" type="button">${fl === "none" ? "No flow" : fl}</button>`).join("")}
-              </div>
-              <p class="text-xs text-secondary mt-2">${esc(cycle.tip)} <em class="text-muted">(Wellness estimate, not medical advice.)</em></p>
-            </div>
+            </form>
           </section>
 
-          <!-- Supplements & Reminders -->
-          <div style="display:flex;flex-direction:column;gap:20px;min-width:0">
-            <section class="card">
-              <div class="card-head">
-                <div>
-                  <h2 class="card-title">Supplement Reminders</h2>
-                  <p class="card-kicker">${supDoneList.length} of ${state.health.supplements.length} taken on ${esc(S.formatShortDate(selDay))}</p>
-                </div>
-                <span class="pill pill-sage">${state.health.supplements.length ? Math.round((supDoneList.length / state.health.supplements.length) * 100) : 0}%</span>
+          <!-- 7-Day Energy Trend -->
+          <section class="card">
+            <div class="card-head">
+              <div>
+                <h2 class="card-title">7-Day Energy Trend</h2>
+                <p class="card-kicker">Ending ${esc(S.formatShortDate(selDay))}</p>
               </div>
-              <div class="task-list">
-                ${state.health.supplements.map((sup) => {
-                  const checked = supDoneList.includes(sup.id);
-                  return `
-                    <div class="task-row ${checked ? "done" : ""}" style="align-items:center">
-                      <button class="check-btn ${checked ? "checked sage" : ""}" data-action="toggle-supplement" data-id="${sup.id}" data-day="${selDay}" aria-label="Toggle supplement">${checked ? checkIcon() : ""}</button>
-                      <div class="task-body">
-                        <div class="task-title">${esc(sup.name)} <span class="text-muted text-xs">· ${esc(sup.dosage)}</span></div>
-                        <div class="task-meta">
-                          <span class="pill pill-rose">${esc(sup.timing)}</span>
-                          ${sup.time ? `<span>Remind at ${esc(sup.time)}</span>` : ""}
-                        </div>
-                      </div>
-                      <button class="icon-btn danger" data-action="delete-supplement" data-id="${sup.id}" aria-label="Delete supplement">${trashIcon()}</button>
-                    </div>`;
-                }).join("")}
-              </div>
-              <form class="form-grid mt-2" data-form="add-supplement">
-                <input class="input" style="padding:8px 12px;font-size:0.84rem" name="name" placeholder="Supplement name…" required />
-                <input class="input" style="padding:8px 12px;font-size:0.84rem" name="dosage" placeholder="Dosage (e.g. 500 mg)" />
-                <select class="select" style="padding:8px 12px;font-size:0.84rem" name="timing">
-                  <option>Morning</option>
-                  <option>With Lunch</option>
-                  <option>Afternoon</option>
-                  <option>Evening</option>
-                  <option>Bedtime</option>
-                </select>
-                <div class="inline-add-row">
-                  <input class="input" style="padding:8px 10px;font-size:0.84rem" type="time" name="time" value="08:00" />
-                  <button class="btn btn-primary btn-sm" type="submit">Add</button>
-                </div>
-              </form>
-            </section>
-
-            <section class="card">
-              <div class="card-head">
-                <div>
-                  <h2 class="card-title">Next Cycle Window</h2>
-                  <p class="card-kicker">Based on ${cycleLen}-day average</p>
-                </div>
-                <span class="pill pill-rose">${cycle.nextPeriodISO ? esc(S.formatShortDate(cycle.nextPeriodISO)) : "—"}</span>
-              </div>
-              <div class="progress-track">
-                <div class="progress-fill" style="width:${cycle.cycleDay ? Math.min(100, Math.round((cycle.cycleDay / cycleLen) * 100)) : 0}%"></div>
-              </div>
-              <div class="flex-between text-xs text-muted mt-1">
-                <span>Day 1</span>
-                <span>Ovulation ~Day ${ovDay}</span>
-                <span>Day ${cycleLen}</span>
-              </div>
-            </section>
-          </div>
+              <span class="pill pill-rose">${wellness.energy}/5 today</span>
+            </div>
+            <svg viewBox="0 0 330 84" width="100%" role="img" aria-label="Energy trend sparkline">
+              <polyline fill="none" stroke="var(--rose)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${energyPts}" />
+              ${wDays.map((d, i) => {
+                const e = state.health.wellnessLogs[d]?.energy ?? 3;
+                const x = 18 + i * 48;
+                const y = 74 - e * 12;
+                return `<circle cx="${x}" cy="${y}" r="3.6" fill="var(--ivory)" stroke="var(--rose)" stroke-width="2" />
+                        <text x="${x}" y="82" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">${S.formatDayName(d, "narrow")}</text>`;
+              }).join("")}
+            </svg>
+            <p class="text-xs text-muted mt-2">Select any day above to log supplements, mood, energy, and stress reflections.</p>
+          </section>
         </div>
 
         <!-- General Wellness Tracking -->
@@ -1031,19 +970,6 @@
                 <span class="field-label">Daily wellness reflection</span>
                 <textarea class="textarea" style="min-height:74px" id="wellness-note" data-day="${selDay}" placeholder="How are you feeling today? What did your body appreciate?">${esc(wellness.note || "")}</textarea>
               </label>
-              <div>
-                <div class="text-xs text-muted">7-day energy trend</div>
-                <svg viewBox="0 0 330 84" width="100%" role="img" aria-label="Energy trend sparkline">
-                  <polyline fill="none" stroke="var(--rose)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${energyPts}" />
-                  ${wDays.map((d, i) => {
-                    const e = state.health.wellnessLogs[d]?.energy ?? 3;
-                    const x = 18 + i * 48;
-                    const y = 74 - e * 12;
-                    return `<circle cx="${x}" cy="${y}" r="3.6" fill="var(--ivory)" stroke="var(--rose)" stroke-width="2" />
-                            <text x="${x}" y="82" text-anchor="middle" font-size="9.5" fill="var(--ink-muted)">${S.formatDayName(d, "narrow")}</text>`;
-                  }).join("")}
-                </svg>
-              </div>
             </div>
           </div>
         </section>
@@ -1232,7 +1158,7 @@
      8. FINANCIAL TRACKER VIEW
      ------------------------------------------------------------------------ */
   function renderFinance(state, ui) {
-    const fin = state.finance || S.createSeedFinance();
+    const fin = state.finance || { viewMonth: (state.meta.activeDay || "2027-01-05").slice(0, 7), monthlyBudget: 0, transactions: [], savingsGoals: [], bills: [] };
     const viewMonth = fin.viewMonth || (state.meta.activeDay || "2027-01-05").slice(0, 7);
     const [yr, mo] = viewMonth.split("-").map(Number);
     const monthLabel = new Date(yr, mo - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
@@ -1285,6 +1211,14 @@
             <button class="btn btn-primary" data-action="open-tx-modal" type="button">${plusIcon()}<span>Add Entry</span></button>
           </div>
         </header>
+
+        ${fin.error ? `
+          <div class="auth-error mb-2" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px" role="alert">
+            <span>${esc(fin.error)}</span>
+            <button class="btn btn-outline btn-sm" id="fin-retry-btn" type="button">Retry</button>
+          </div>` : ""}
+
+        ${fin.loading ? `<div class="shimmer-box mb-2" style="margin-bottom:16px">Syncing your financial tracker…</div>` : ""}
 
         <section class="stat-strip" aria-label="Monthly finance summary">
           <div class="stat-tile">

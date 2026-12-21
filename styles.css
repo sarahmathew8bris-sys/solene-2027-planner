@@ -1356,94 +1356,6 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 /* ---------- Health Tracker ---------- */
-.cycle-calendar-grid {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 6px;
-  margin-top: 12px;
-}
-
-.cal-dow {
-  text-align: center;
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: var(--ink-muted);
-  text-transform: uppercase;
-  padding-bottom: 4px;
-}
-
-.cal-cell {
-  aspect-ratio: 1 / 1;
-  border-radius: 12px;
-  display: grid;
-  place-items: center;
-  font-size: 0.84rem;
-  color: var(--ink-secondary);
-  background: var(--cream);
-  border: 1px solid transparent;
-  transition: transform 0.15s, border-color 0.15s;
-}
-
-.cal-cell.empty {
-  background: transparent;
-  pointer-events: none;
-}
-
-.cal-cell:hover {
-  border-color: var(--border-strong);
-  transform: scale(1.04);
-}
-
-.cal-cell.period {
-  background: #e9b9be;
-  color: #5b2e33;
-  font-weight: 600;
-}
-
-.cal-cell.predicted {
-  background: var(--blush);
-  border: 1px dashed var(--rose-soft);
-  color: var(--rose-deep);
-}
-
-.cal-cell.ovulation {
-  background: #f5ebe0;
-  border: 1px solid var(--terracotta);
-  color: #6b4b3e;
-  font-weight: 600;
-}
-
-.cal-cell.follicular {
-  background: var(--sage-soft);
-  color: #4f6b51;
-}
-
-.cal-cell.selected {
-  border-color: var(--ink);
-  box-shadow: 0 0 0 2px rgba(56, 44, 43, 0.12);
-}
-
-.legend-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 14px;
-  font-size: 0.76rem;
-  color: var(--ink-secondary);
-}
-
-.legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.legend-swatch {
-  width: 11px;
-  height: 11px;
-  border-radius: 4px;
-}
-
 .mood-grid {
   display: flex;
   flex-wrap: wrap;
@@ -1815,6 +1727,74 @@ input[type="range"]::-webkit-slider-thumb {
 .fin-donut-layout {
   display: flex;
   flex-direction: column;
+}
+
+/* ---------- Authentication Sanctuary ---------- */
+.auth-shell {
+  position: relative;
+  z-index: 1;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 28px 18px;
+}
+
+.auth-shell[hidden],
+.app-shell[hidden] {
+  display: none !important;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+  background: rgba(255, 253, 251, 0.94);
+  border: 1px solid var(--border);
+  border-radius: 26px;
+  padding: 32px 30px;
+  box-shadow: var(--shadow-lg);
+  animation: fadeSlide 0.34s var(--ease-soft);
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.auth-title {
+  font-family: var(--font-serif);
+  font-size: 2rem;
+  font-weight: 500;
+  line-height: 1.08;
+  letter-spacing: -0.018em;
+}
+
+.auth-title em {
+  font-style: italic;
+  color: var(--rose-deep);
+  font-weight: 400;
+}
+
+.auth-subtitle {
+  margin-top: 6px;
+  font-size: 0.9rem;
+  color: var(--ink-secondary);
+}
+
+.auth-error {
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: var(--blush);
+  border: 1px solid rgba(159, 96, 104, 0.28);
+  color: var(--rose-deep);
+  font-size: 0.84rem;
+}
+
+.sidebar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 /* ---------- Utilities ---------- */

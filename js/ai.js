@@ -116,7 +116,7 @@
     if (destination === "idea") return "Idea";
     if (destination === "reminder") return "Reminder";
 
-    if (/\b(doctor|dentist|period|vitamin|supplement|pill|therapy|health|checkup|skin|skincare|sleep|pharmacy)\b/i.test(text)) return "Health";
+    if (/\b(doctor|dentist|vitamin|supplement|pill|therapy|health|checkup|skin|skincare|sleep|pharmacy)\b/i.test(text)) return "Health";
     if (/\b(yoga|pilates|walk|run|gym|workout|stretch|hydrate|water|tea|rest)\b/i.test(text)) return "Wellness";
     if (/\b(buy|grocer|milk|shop|order|pick up|errand|post office|laundry|clean|tidy|dishes|linen)\b/i.test(text)) return "Errands";
     if (/\b(budget|bill|rent|tax|pay|bank|save|invoice|transfer|money)\b/i.test(text)) return "Finance";

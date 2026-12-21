@@ -176,8 +176,6 @@
         weekStart,
         waterGoal: 8,
         readingGoal2027: 24,
-        cycleLength: 28,
-        periodLength: 5,
         currency: "INR"
       },
       tasks: [
@@ -437,15 +435,6 @@
         }
       },
       health: {
-        lastPeriodStart: "2026-12-26",
-        periodDates: {
-          "2026-12-26": "light",
-          "2026-12-27": "medium",
-          "2026-12-28": "heavy",
-          "2026-12-29": "medium",
-          "2026-12-30": "light"
-        },
-        viewMonth: "2027-01",
         supplements: [
           { id: "sup1", name: "Vitamin D3 + K2", dosage: "2000 IU", timing: "Morning", time: "08:00" },
           { id: "sup2", name: "Omega-3 Softgel", dosage: "1000 mg", timing: "With Lunch", time: "13:00" },
@@ -657,36 +646,38 @@
     return state.health.wellnessLogs[dateISO];
   }
 
-  function getCycleInfo(state, targetISO) {
-    const cycleLen = Number(state.meta.cycleLength) || 28;
-    const periodLen = Number(state.meta.periodLength) || 5;
-    const lastStart = state.health.lastPeriodStart;
-    if (!lastStart) {
-      return { cycleDay: null, phase: "Not set", nextPeriodISO: null, daysUntil: null, tip: "Log your most recent period start to unlock gentle cycle tracking." };
-    }
-    const diff = diffDaysISO(targetISO, lastStart);
-    const modDay = ((diff % cycleLen) + cycleLen) % cycleLen + 1;
-    const ovDay = Math.round(cycleLen / 2);
-    let phase = "Luteal";
-    let tip = "Lean into cozy dinners, lighter movement, and winding down early.";
-    if (modDay <= periodLen) {
-      phase = "Menstrual";
-      tip = "Prioritize warmth, iron-rich foods, extra water, and softer to-do lists.";
-    } else if (modDay < ovDay - 2) {
-      phase = "Follicular";
-      tip = "Fresh energy is rising—a lovely window for brainstorming and new routines.";
-    } else if (modDay <= ovDay + 1) {
-      phase = "Ovulation";
-      tip = "Social energy and clarity often peak now. Ideal for catch-ups or presentations.";
-    }
-
-    let nextPeriodISO = addDaysISO(lastStart, cycleLen);
-    while (diffDaysISO(nextPeriodISO, targetISO) < 0) {
-      nextPeriodISO = addDaysISO(nextPeriodISO, cycleLen);
-    }
-    const daysUntil = diffDaysISO(nextPeriodISO, targetISO);
-
-    return { cycleDay: modDay, phase, nextPeriodISO, daysUntil, tip, ovDay, cycleLen, periodLen };
+  function createEmptyState(userName = "Maya") {
+    const activeDay = "2027-01-05";
+    const weekStart = "2027-01-04";
+    return {
+      meta: {
+        userName,
+        activeDay,
+        weekStart,
+        waterGoal: 8,
+        readingGoal2027: 24,
+        currency: "INR"
+      },
+      tasks: [],
+      plannerEntries: [],
+      brainDumps: [],
+      savedNotes: [],
+      routines: {
+        morning: [],
+        night: [],
+        skincareAM: [],
+        skincarePM: [],
+        habits: [],
+        logs: {}
+      },
+      health: {
+        supplements: [],
+        supplementLogs: {},
+        wellnessLogs: {}
+      },
+      books: [],
+      goals: []
+    };
   }
 
   function getDailyHabitProgress(state, dateISO) {
@@ -752,12 +743,12 @@
     formatDayName,
     escapeHTML,
     createSeedState,
+    createEmptyState,
     createSeedFinance,
     loadState,
     saveState,
     getDayRoutineLog,
     getDayWellness,
-    getCycleInfo,
     getDailyHabitProgress,
     getMonthFinanceSummary
   };

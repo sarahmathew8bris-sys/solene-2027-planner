@@ -8,7 +8,20 @@
   const V = window.LifeSyncViews;
   const esc = S.escapeHTML;
 
-  let state = S.loadState();
+  let state = S.createEmptyState();
+  let pgFinance = {
+    viewMonth: (state.meta.activeDay || "2027-01-05").slice(0, 7),
+    monthlyBudget: 0,
+    budgetsByMonth: {},
+    transactions: [],
+    savingsGoals: [],
+    bills: [],
+    loading: false,
+    loaded: false,
+    error: ""
+  };
+  let financeBusy = false;
+
   const ui = {
     view: "dashboard",
     dumpDraft: "",
@@ -32,8 +45,52 @@
   const toastRegion = document.getElementById("toast-region");
 
   function persist() {
-    S.saveState(state);
     serenityEl.innerHTML = V.renderSidebarSerenity(state);
+  }
+
+  async function api(url, options = {}) {
+    return window.LifeSyncAuth.apiRequest(url, options);
+  }
+
+  function syncRoutineLog(dateISO) {
+    const log = S.getDayRoutineLog(state, dateISO);
+    api(`/api/planner/routines/logs/${encodeURIComponent(dateISO)}`, {
+      method: "PUT",
+      body: JSON.stringify(log)
+    }).catch((err) => handleApiError(err, "Could not save routine log."));
+  }
+
+  function syncWellnessLog(dateISO) {
+    const w = S.getDayWellness(state, dateISO);
+    api(`/api/planner/wellness/${encodeURIComponent(dateISO)}`, {
+      method: "PUT",
+      body: JSON.stringify(w)
+    }).catch((err) => handleApiError(err, "Could not save wellness log."));
+  }
+
+  async function loadPlannerFromServer() {
+    if (!window.LifeSyncAuth) return;
+    try {
+      const data = await api("/api/planner/state");
+      state = {
+        meta: data.meta || S.createEmptyState().meta,
+        tasks: data.tasks || [],
+        plannerEntries: data.plannerEntries || [],
+        routines: data.routines || S.createEmptyState().routines,
+        goals: data.goals || [],
+        books: data.books || [],
+        health: data.health || { supplements: [], supplementLogs: {}, wellnessLogs: {} },
+        brainDumps: data.brainDumps || [],
+        savedNotes: data.savedNotes || []
+      };
+      ui.routineDay = state.meta.activeDay;
+      ui.healthDay = state.meta.activeDay;
+      ui.mobileWeekDay = state.meta.activeDay;
+      pgFinance.viewMonth = (state.meta.activeDay || "2027-01-05").slice(0, 7);
+      render();
+    } catch (err) {
+      handleApiError(err, "Could not load planner data.");
+    }
   }
 
   function toast(message, tone = "rose") {
@@ -47,6 +104,53 @@
       el.style.transition = "all 0.24s ease";
       setTimeout(() => el.remove(), 260);
     }, 3200);
+  }
+
+  function handleApiError(err, fallbackMsg = "Could not sync with server.") {
+    if (err && err.status === 401 && window.LifeSyncAuth) {
+      window.LifeSyncAuth.showAuth("Your session expired. Please sign in again.");
+      return;
+    }
+    toast(err?.message || fallbackMsg);
+  }
+
+  async function loadFinanceFromServer() {
+    if (!window.LifeSyncAuth) return;
+    pgFinance.loading = true;
+    pgFinance.error = "";
+    if (ui.view === "finance") render();
+
+    try {
+      const [txRes, budRes, savRes, billRes] = await Promise.all([
+        window.LifeSyncAuth.apiRequest("/api/finance/transactions"),
+        window.LifeSyncAuth.apiRequest("/api/finance/budgets"),
+        window.LifeSyncAuth.apiRequest("/api/finance/savings"),
+        window.LifeSyncAuth.apiRequest("/api/finance/bills")
+      ]);
+
+      const budgetsByMonth = {};
+      (budRes.budgets || []).forEach((b) => {
+        budgetsByMonth[b.month] = { id: b.id, amount: Number(b.amount) || 0 };
+      });
+
+      pgFinance.transactions = txRes.transactions || [];
+      pgFinance.budgetsByMonth = budgetsByMonth;
+      pgFinance.monthlyBudget = budgetsByMonth[pgFinance.viewMonth]?.amount || 0;
+      pgFinance.savingsGoals = savRes.savingsGoals || [];
+      pgFinance.bills = billRes.bills || [];
+      pgFinance.loaded = true;
+      pgFinance.loading = false;
+      pgFinance.error = "";
+      render();
+    } catch (err) {
+      pgFinance.loading = false;
+      if (err && err.status === 401 && window.LifeSyncAuth) {
+        window.LifeSyncAuth.showAuth("Your session expired. Please sign in again.");
+        return;
+      }
+      pgFinance.error = err?.message || "Could not load financial data.";
+      if (ui.view === "finance") render();
+    }
   }
 
   function updateNavHighlight() {
@@ -84,7 +188,8 @@
         bindHealthInputs();
         break;
       case "finance":
-        mainEl.innerHTML = V.renderFinance(state, ui);
+        pgFinance.monthlyBudget = pgFinance.budgetsByMonth[pgFinance.viewMonth]?.amount || 0;
+        mainEl.innerHTML = V.renderFinance({ ...state, finance: pgFinance }, ui);
         bindFinanceInputs();
         break;
       case "books":
@@ -96,7 +201,8 @@
         break;
       case "dashboard":
       default:
-        mainEl.innerHTML = V.renderDashboard(state);
+        pgFinance.monthlyBudget = pgFinance.budgetsByMonth[pgFinance.viewMonth]?.amount || 0;
+        mainEl.innerHTML = V.renderDashboard({ ...state, finance: pgFinance });
         break;
     }
   }
@@ -151,106 +257,142 @@
     }, 520);
   }
 
-  function commitParsedDump() {
+  async function commitParsedDump() {
     const selected = ui.dumpParsed.filter((p) => p.included && p.title.trim());
     if (!selected.length) {
       toast("Select at least one item to add.");
       return;
     }
+    const commitBtn = document.getElementById("dump-commit-btn");
+    if (commitBtn) commitBtn.disabled = true;
+
     let counts = { task: 0, note: 0, book: 0, habit: 0, goal: 0, finance: 0 };
+    const ops = [];
+    const rawDraft = ui.dumpDraft;
 
     selected.forEach((item) => {
       const title = item.title.trim();
       if (item.destination === "finance") {
-        if (!state.finance) state.finance = S.createSeedFinance();
-        state.finance.transactions.unshift({
-          id: S.uid("tx"),
-          title,
-          type: item.financeType === "income" ? "income" : "expense",
-          amount: Math.max(0, Number(item.amount) || 0),
-          category: item.financeCategory || item.category || "Other",
-          date: item.day || state.meta.activeDay,
-          method: "Card",
-          recurring: false,
-          note: "Added via AI Brain Dump"
-        });
+        ops.push(
+          api("/api/finance/transactions", {
+            method: "POST",
+            body: JSON.stringify({
+              title,
+              type: item.financeType === "income" ? "income" : "expense",
+              amount: Math.max(0.01, Number(item.amount) || 0),
+              category: item.financeCategory || item.category || "Other",
+              date: item.day || state.meta.activeDay,
+              method: "Card",
+              recurring: false,
+              note: "Added via AI Brain Dump"
+            })
+          })
+        );
         counts.finance += 1;
       } else if (item.destination === "task") {
-        state.tasks.push({
-          id: S.uid("t"),
-          title,
-          day: item.day || state.meta.activeDay,
-          time: item.time || "",
-          priority: item.priority || "medium",
-          category: item.category || "Personal",
-          deadline: item.deadline || "",
-          reminder: item.time || "",
-          notes: "Added from AI Brain Dump",
-          completed: false
-        });
+        ops.push(
+          api("/api/planner/tasks", {
+            method: "POST",
+            body: JSON.stringify({
+              title,
+              day: item.day || state.meta.activeDay,
+              time: item.time || "",
+              priority: item.priority || "medium",
+              category: item.category || "Personal",
+              deadline: item.deadline || "",
+              reminder: item.time || "",
+              notes: "Added from AI Brain Dump",
+              completed: false
+            })
+          })
+        );
         counts.task += 1;
       } else if (item.destination === "reminder" || item.destination === "idea") {
-        state.savedNotes.unshift({
-          id: S.uid("n"),
-          text: title,
-          category: item.destination === "reminder" ? "Reminder" : "Idea",
-          date: state.meta.activeDay
-        });
+        ops.push(
+          api("/api/planner/notes", {
+            method: "POST",
+            body: JSON.stringify({
+              text: title,
+              category: item.destination === "reminder" ? "Reminder" : "Idea",
+              date: state.meta.activeDay
+            })
+          })
+        );
         counts.note += 1;
       } else if (item.destination === "book") {
-        state.books.unshift({
-          id: S.uid("b"),
-          title,
-          author: item.author || "",
-          genre: "Reading List",
-          status: "to-read",
-          totalPages: 280,
-          currentPage: 0,
-          rating: 0,
-          cover: S.BOOK_COVERS[state.books.length % S.BOOK_COVERS.length],
-          notes: "Added via AI Brain Dump",
-          completedDate: ""
-        });
+        ops.push(
+          api("/api/planner/books", {
+            method: "POST",
+            body: JSON.stringify({
+              title,
+              author: item.author || "",
+              genre: "Reading List",
+              status: "to-read",
+              totalPages: 280,
+              currentPage: 0,
+              rating: 0,
+              cover: S.BOOK_COVERS[state.books.length % S.BOOK_COVERS.length],
+              notes: "Added via AI Brain Dump",
+              completedDate: ""
+            })
+          })
+        );
         counts.book += 1;
       } else if (item.destination === "habit") {
-        state.routines.habits.push({
-          id: S.uid("h"),
-          label: title,
-          color: "#b87880"
-        });
+        ops.push(
+          api("/api/planner/routines/items", {
+            method: "POST",
+            body: JSON.stringify({ listType: "habits", label: title, color: "#b87880" })
+          })
+        );
         counts.habit += 1;
       } else if (item.destination === "goal") {
-        state.goals.unshift({
-          id: S.uid("g"),
-          title,
-          timeframe: "weekly",
-          area: "Personal",
-          targetDate: S.addDaysISO(state.meta.weekStart, 6),
-          why: "Captured during an AI brain dump session.",
-          subtasks: [{ id: S.uid("gs"), title: `Take first gentle step on "${title.slice(0, 42)}"`, done: false }]
-        });
+        ops.push(
+          api("/api/planner/goals", {
+            method: "POST",
+            body: JSON.stringify({
+              title,
+              timeframe: "weekly",
+              area: "Personal",
+              targetDate: S.addDaysISO(state.meta.weekStart, 6),
+              why: "Captured during an AI brain dump session.",
+              subtasks: [{ title: `Take first gentle step on "${title.slice(0, 42)}"`, done: false }]
+            })
+          })
+        );
         counts.goal += 1;
       }
     });
 
-    state.brainDumps.unshift({
-      id: S.uid("bd"),
-      raw: ui.dumpDraft,
-      date: state.meta.activeDay,
-      itemCount: selected.length
-    });
-    ui.dumpDraft = "";
-    ui.dumpParsed = [];
-    persist();
-    render();
-    const parts = [];
-    if (counts.task) parts.push(`${counts.task} task${counts.task > 1 ? "s" : ""}`);
-    if (counts.finance) parts.push(`${counts.finance} finance entr${counts.finance > 1 ? "ies" : "y"}`);
-    if (counts.note) parts.push(`${counts.note} note${counts.note > 1 ? "s" : ""}`);
-    if (counts.book) parts.push(`${counts.book} book${counts.book > 1 ? "s" : ""}`);
-    if (counts.habit) parts.push(`${counts.habit} habit${counts.habit > 1 ? "s" : ""}`);
-    if (counts.goal) parts.push(`${counts.goal} goal${counts.goal > 1 ? "s" : ""}`);
-    toast(`Added ${parts.join(", ")} into your sanctuary.`, "sage");
+    ops.push(
+      api("/api/planner/brain-dumps", {
+        method: "POST",
+        body: JSON.stringify({
+          raw: rawDraft,
+          date: state.meta.activeDay,
+          itemCount: selected.length
+        })
+      })
+    );
+
+    try {
+      await Promise.all(ops);
+      ui.dumpDraft = "";
+      ui.dumpParsed = [];
+      await Promise.all([loadPlannerFromServer(), counts.finance ? loadFinanceFromServer() : Promise.resolve()]);
+      const parts = [];
+      if (counts.task) parts.push(`${counts.task} task${counts.task > 1 ? "s" : ""}`);
+      if (counts.finance) parts.push(`${counts.finance} finance entr${counts.finance > 1 ? "ies" : "y"}`);
+      if (counts.note) parts.push(`${counts.note} note${counts.note > 1 ? "s" : ""}`);
+      if (counts.book) parts.push(`${counts.book} book${counts.book > 1 ? "s" : ""}`);
+      if (counts.habit) parts.push(`${counts.habit} habit${counts.habit > 1 ? "s" : ""}`);
+      if (counts.goal) parts.push(`${counts.goal} goal${counts.goal > 1 ? "s" : ""}`);
+      toast(`Added ${parts.join(", ")} into your sanctuary.`, "sage");
+    } catch (err) {
+      handleApiError(err, "Could not save organized items.");
+    } finally {
+      if (commitBtn) commitBtn.disabled = false;
+    }
   }
 
   /* ---------- View-Specific Input Binders ---------- */
@@ -303,6 +445,10 @@
           task.day = targetDay;
           persist();
           render();
+          api(`/api/planner/tasks/${encodeURIComponent(task.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ day: targetDay })
+          }).catch((err) => handleApiError(err, "Could not move task."));
           toast(`Moved to ${S.formatDayName(targetDay)}, ${S.formatShortDate(targetDay)}.`);
         }
       });
@@ -319,12 +465,13 @@
         log.sleepHours = Number(sleepSlider.value);
         persist();
         render();
+        syncRoutineLog(day);
       });
     }
     const bed = document.getElementById("sleep-bedtime");
-    if (bed) bed.addEventListener("change", () => { log.bedtime = bed.value; persist(); });
+    if (bed) bed.addEventListener("change", () => { log.bedtime = bed.value; persist(); syncRoutineLog(day); });
     const wake = document.getElementById("sleep-waketime");
-    if (wake) wake.addEventListener("change", () => { log.wakeTime = wake.value; persist(); });
+    if (wake) wake.addEventListener("change", () => { log.wakeTime = wake.value; persist(); syncRoutineLog(day); });
 
     const exType = document.getElementById("exercise-type");
     const exMins = document.getElementById("exercise-mins");
@@ -336,6 +483,7 @@
         note: exNote?.value || ""
       };
       persist();
+      syncRoutineLog(day);
       if (rerender) render();
     };
     if (exType) exType.addEventListener("change", () => saveEx(true));
@@ -351,6 +499,7 @@
         w.energy = Number(eSlider.value);
         persist();
         render();
+        syncWellnessLog(eSlider.dataset.day);
       });
     }
     const sSlider = document.getElementById("wellness-stress");
@@ -360,6 +509,7 @@
         w.stress = Number(sSlider.value);
         persist();
         render();
+        syncWellnessLog(sSlider.dataset.day);
       });
     }
     const note = document.getElementById("wellness-note");
@@ -368,6 +518,7 @@
         const w = S.getDayWellness(state, note.dataset.day);
         w.note = note.value;
         persist();
+        syncWellnessLog(note.dataset.day);
       });
     }
   }
@@ -379,6 +530,10 @@
         state.meta.readingGoal2027 = Math.max(1, Math.min(200, Number(goalInput.value) || 24));
         persist();
         render();
+        api("/api/account/preferences", {
+          method: "PATCH",
+          body: JSON.stringify({ readingGoal2027: state.meta.readingGoal2027 })
+        }).catch((err) => handleApiError(err, "Could not update reading goal."));
         toast(`2027 reading goal updated to ${state.meta.readingGoal2027} books.`);
       });
     }
@@ -387,21 +542,40 @@
   function bindFinanceInputs() {
     const currencySel = document.getElementById("finance-currency-select");
     if (currencySel) {
-      currencySel.addEventListener("change", () => {
-        state.meta.currency = currencySel.value;
-        persist();
+      currencySel.addEventListener("change", async () => {
+        const nextCur = currencySel.value;
+        state.meta.currency = nextCur;
         render();
-        toast(`Currency set to ${S.CURRENCIES[currencySel.value]?.label || currencySel.value}.`, "sage");
+        try {
+          if (window.LifeSyncAuth) {
+            await window.LifeSyncAuth.apiRequest("/api/account/preferences", {
+              method: "PATCH",
+              body: JSON.stringify({ currency: nextCur })
+            });
+          }
+          toast(`Currency set to ${S.CURRENCIES[nextCur]?.label || nextCur}.`, "sage");
+        } catch (err) {
+          handleApiError(err, "Could not save currency preference.");
+        }
       });
     }
     const budgetInput = document.getElementById("monthly-budget-input");
     if (budgetInput) {
-      budgetInput.addEventListener("change", () => {
-        if (!state.finance) state.finance = S.createSeedFinance();
-        state.finance.monthlyBudget = Math.max(0, Number(budgetInput.value) || 0);
-        persist();
-        render();
-        toast("Monthly budget updated.", "sage");
+      budgetInput.addEventListener("change", async () => {
+        const amount = Math.max(0, Number(budgetInput.value) || 0);
+        const month = pgFinance.viewMonth;
+        try {
+          const res = await window.LifeSyncAuth.apiRequest("/api/finance/budgets", {
+            method: "POST",
+            body: JSON.stringify({ month, amount })
+          });
+          pgFinance.budgetsByMonth[month] = { id: res.budget.id, amount: Number(res.budget.amount) };
+          pgFinance.monthlyBudget = Number(res.budget.amount);
+          render();
+          toast("Monthly budget saved.", "sage");
+        } catch (err) {
+          handleApiError(err, "Could not update monthly budget.");
+        }
       });
     }
   }
@@ -665,12 +839,19 @@
         <div class="form-grid">
           <label class="field">
             <span class="field-label">Target amount</span>
-            <input class="input" type="number" min="1" step="1" name="target" required value="${isEdit ? Number(sg.target || 0) : ""}" />
+            <input class="input" type="number" min="1" step="0.01" name="target" required value="${isEdit ? Number(sg.target || 0) : ""}" />
           </label>
-          <label class="field">
-            <span class="field-label">Saved so far</span>
-            <input class="input" type="number" min="0" step="1" name="saved" value="${isEdit ? Number(sg.saved || 0) : 0}" />
-          </label>
+          ${isEdit ? `
+            <label class="field">
+              <span class="field-label">Saved (from contributions)</span>
+              <input class="input" type="text" readonly disabled value="${esc(S.formatMoney(sg.saved || 0, state.meta.currency || "INR"))}" />
+            </label>
+          ` : `
+            <label class="field">
+              <span class="field-label">Initial saved</span>
+              <input class="input" type="number" min="0" step="0.01" name="initialSaved" value="0" />
+            </label>
+          `}
         </div>
         <label class="field">
           <span class="field-label">Target date</span>
@@ -730,26 +911,15 @@
             <input class="input" type="number" min="1" max="200" name="readingGoal2027" value="${state.meta.readingGoal2027 || 24}" />
           </label>
         </div>
-        <div class="form-grid">
-          <label class="field">
-            <span class="field-label">Avg cycle length (days)</span>
-            <input class="input" type="number" min="20" max="42" name="cycleLength" value="${state.meta.cycleLength || 28}" />
-          </label>
-          <label class="field">
-            <span class="field-label">Avg period length (days)</span>
-            <input class="input" type="number" min="2" max="10" name="periodLength" value="${state.meta.periodLength || 5}" />
-          </label>
-        </div>
         <label class="field">
           <span class="field-label">Planner "Today" anchor date</span>
           <input class="input" type="date" name="activeDay" value="${esc(state.meta.activeDay)}" />
         </label>
         <div class="card-soft" style="padding:14px 16px">
           <div class="text-sm" style="font-weight:500;margin-bottom:8px">Data & Backup</div>
-          <p class="text-xs text-muted mb-2">All planner entries stay privately in your browser's local storage.</p>
+          <p class="text-xs text-muted mb-2">Your planner entries are synced securely to your LifeSync account.</p>
           <div class="flex-wrap-gap">
             <button class="btn btn-outline btn-sm" id="export-json-btn" type="button">Export JSON Backup</button>
-            <button class="btn btn-danger btn-sm" id="reset-demo-btn" type="button">Reset Sample Data</button>
           </div>
         </div>
         <div class="modal-footer">
@@ -784,6 +954,13 @@
 
     if (e.target.closest("#open-settings-btn, #mobile-settings-btn")) {
       openSettingsModal();
+      return;
+    }
+
+    if (e.target.closest("#logout-btn, #mobile-logout-btn")) {
+      if (window.LifeSyncAuth) {
+        window.LifeSyncAuth.logout();
+      }
       return;
     }
 
@@ -824,6 +1001,7 @@
       ui.mobileWeekDay = state.meta.weekStart;
       persist();
       render();
+      api("/api/account/preferences", { method: "PATCH", body: JSON.stringify({ weekStart: state.meta.weekStart }) }).catch(() => {});
       return;
     }
     if (e.target.closest("#next-week-btn")) {
@@ -831,12 +1009,23 @@
       ui.mobileWeekDay = state.meta.weekStart;
       persist();
       render();
+      api("/api/account/preferences", { method: "PATCH", body: JSON.stringify({ weekStart: state.meta.weekStart }) }).catch(() => {});
       return;
     }
     if (e.target.closest("#auto-organize-week-btn")) {
+      const before = new Map(state.tasks.map((t) => [t.id, t.day]));
       const res = AI.autoOrganizeWeek(state);
+      const updates = state.tasks
+        .filter((t) => before.get(t.id) !== t.day)
+        .map((t) => ({ id: t.id, day: t.day }));
       persist();
       render();
+      if (updates.length) {
+        api("/api/planner/tasks/bulk-schedule", {
+          method: "POST",
+          body: JSON.stringify({ updates })
+        }).catch((err) => handleApiError(err, "Could not save auto-organized schedule."));
+      }
       toast(res.summary, "sage");
       return;
     }
@@ -850,6 +1039,9 @@
     const rdBtn = e.target.closest("[data-routine-day]");
     if (rdBtn) { ui.routineDay = rdBtn.dataset.routineDay; render(); return; }
 
+    const hdBtn = e.target.closest("[data-health-day]");
+    if (hdBtn) { ui.healthDay = hdBtn.dataset.healthDay; render(); return; }
+
     const bfBtn = e.target.closest("[data-book-filter]");
     if (bfBtn) { ui.bookFilter = bfBtn.dataset.bookFilter; render(); return; }
 
@@ -859,48 +1051,30 @@
     const ffBtn = e.target.closest("[data-fin-filter]");
     if (ffBtn) { ui.financeFilter = ffBtn.dataset.finFilter; render(); return; }
 
-    if (e.target.closest("#fin-prev-mo, #fin-next-mo")) {
-      if (!state.finance) state.finance = S.createSeedFinance();
-      const dir = e.target.closest("#fin-prev-mo") ? -1 : 1;
-      const [yr, mo] = (state.finance.viewMonth || "2027-01").split("-").map(Number);
-      const d = new Date(yr, mo - 1 + dir, 1);
-      state.finance.viewMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-      persist();
-      render();
+    if (e.target.closest("#fin-retry-btn")) {
+      loadFinanceFromServer();
       return;
     }
 
-    if (e.target.closest("#cycle-prev-mo, #cycle-next-mo")) {
-      const dir = e.target.closest("#cycle-prev-mo") ? -1 : 1;
-      const [yr, mo] = (state.health.viewMonth || "2027-01").split("-").map(Number);
+    if (e.target.closest("#fin-prev-mo, #fin-next-mo")) {
+      const dir = e.target.closest("#fin-prev-mo") ? -1 : 1;
+      const [yr, mo] = (pgFinance.viewMonth || "2027-01").split("-").map(Number);
       const d = new Date(yr, mo - 1 + dir, 1);
-      state.health.viewMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-      persist();
+      pgFinance.viewMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      pgFinance.monthlyBudget = pgFinance.budgetsByMonth[pgFinance.viewMonth]?.amount || 0;
       render();
       return;
     }
 
     if (e.target.closest("#export-json-btn")) {
-      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+      const blob = new Blob([JSON.stringify({ ...state, finance: pgFinance }, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `solene-2027-backup-${state.meta.activeDay}.json`;
+      a.download = `lifesync-2027-backup-${state.meta.activeDay}.json`;
       a.click();
       URL.revokeObjectURL(url);
       toast("Backup exported gently as JSON.", "sage");
-      return;
-    }
-
-    if (e.target.closest("#reset-demo-btn")) {
-      state = S.createSeedState();
-      ui.routineDay = state.meta.activeDay;
-      ui.healthDay = state.meta.activeDay;
-      ui.mobileWeekDay = state.meta.activeDay;
-      persist();
-      closeModal();
-      render();
-      toast("Sample 2027 planner data restored.");
       return;
     }
 
@@ -916,10 +1090,13 @@
       return;
     }
     if (action === "delete-task") {
-      state.tasks = state.tasks.filter((t) => t.id !== actionEl.dataset.id);
+      const id = actionEl.dataset.id;
+      state.tasks = state.tasks.filter((t) => t.id !== id);
       persist();
       closeModal();
       render();
+      api(`/api/planner/tasks/${encodeURIComponent(id)}`, { method: "DELETE" })
+        .catch((err) => handleApiError(err, "Could not delete task."));
       toast("Task removed.");
       return;
     }
@@ -929,6 +1106,10 @@
         task.completed = !task.completed;
         persist();
         render();
+        api(`/api/planner/tasks/${encodeURIComponent(task.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ completed: task.completed })
+        }).catch((err) => handleApiError(err, "Could not update task."));
         if (task.completed) toast("Well done — one gentle step complete.", "sage");
       }
       return;
@@ -942,61 +1123,65 @@
       return;
     }
     if (action === "delete-note") {
-      state.savedNotes = state.savedNotes.filter((n) => n.id !== actionEl.dataset.id);
-      persist(); render(); return;
+      const id = actionEl.dataset.id;
+      state.savedNotes = state.savedNotes.filter((n) => n.id !== id);
+      persist(); render();
+      api(`/api/planner/notes/${encodeURIComponent(id)}`, { method: "DELETE" })
+        .catch((err) => handleApiError(err, "Could not delete note."));
+      return;
     }
     if (action === "delete-dump") {
-      state.brainDumps = state.brainDumps.filter((d) => d.id !== actionEl.dataset.id);
-      persist(); render(); return;
+      const id = actionEl.dataset.id;
+      state.brainDumps = state.brainDumps.filter((d) => d.id !== id);
+      persist(); render();
+      api(`/api/planner/brain-dumps/${encodeURIComponent(id)}`, { method: "DELETE" })
+        .catch((err) => handleApiError(err, "Could not delete history."));
+      return;
     }
     if (action === "toggle-routine") {
-      const log = S.getDayRoutineLog(state, ui.routineDay || state.meta.activeDay);
+      const day = ui.routineDay || state.meta.activeDay;
+      const log = S.getDayRoutineLog(state, day);
       const list = log[actionEl.dataset.list] || (log[actionEl.dataset.list] = []);
       const idx = list.indexOf(actionEl.dataset.id);
       if (idx >= 0) list.splice(idx, 1);
       else list.push(actionEl.dataset.id);
-      persist(); render(); return;
+      persist(); render(); syncRoutineLog(day); return;
     }
     if (action === "delete-routine-item") {
       const listKey = actionEl.dataset.list;
-      state.routines[listKey] = (state.routines[listKey] || []).filter((x) => x.id !== actionEl.dataset.id);
-      persist(); render(); return;
+      const id = actionEl.dataset.id;
+      state.routines[listKey] = (state.routines[listKey] || []).filter((x) => x.id !== id);
+      persist(); render();
+      api(`/api/planner/routines/items/${encodeURIComponent(id)}`, { method: "DELETE" })
+        .catch((err) => handleApiError(err, "Could not remove step."));
+      return;
     }
     if (action === "set-water") {
-      const log = S.getDayRoutineLog(state, ui.routineDay || state.meta.activeDay);
+      const day = ui.routineDay || state.meta.activeDay;
+      const log = S.getDayRoutineLog(state, day);
       log.water = Number(actionEl.dataset.count);
-      persist(); render();
+      persist(); render(); syncRoutineLog(day);
       if (log.water === state.meta.waterGoal) toast("Daily hydration goal reached!", "sage");
       return;
     }
     if (action === "toggle-habit-day") {
-      const log = S.getDayRoutineLog(state, actionEl.dataset.day);
+      const day = actionEl.dataset.day;
+      const log = S.getDayRoutineLog(state, day);
       const idx = log.habits.indexOf(actionEl.dataset.id);
       if (idx >= 0) log.habits.splice(idx, 1);
       else log.habits.push(actionEl.dataset.id);
-      persist(); render(); return;
+      persist(); render(); syncRoutineLog(day); return;
     }
     if (action === "delete-habit") {
-      state.routines.habits = state.routines.habits.filter((h) => h.id !== actionEl.dataset.id);
-      persist(); render(); return;
+      const id = actionEl.dataset.id;
+      state.routines.habits = state.routines.habits.filter((h) => h.id !== id);
+      persist(); render();
+      api(`/api/planner/routines/items/${encodeURIComponent(id)}`, { method: "DELETE" })
+        .catch((err) => handleApiError(err, "Could not delete habit."));
+      return;
     }
     if (action === "select-health-day") {
       ui.healthDay = actionEl.dataset.day; render(); return;
-    }
-    if (action === "set-flow") {
-      const day = actionEl.dataset.day;
-      const flow = actionEl.dataset.flow;
-      if (flow === "none") delete state.health.periodDates[day];
-      else state.health.periodDates[day] = flow;
-      persist(); render(); return;
-    }
-    if (action === "set-period-start") {
-      const day = actionEl.dataset.day;
-      state.health.lastPeriodStart = day;
-      if (!state.health.periodDates[day]) state.health.periodDates[day] = "medium";
-      persist(); render();
-      toast(`Cycle Day 1 updated to ${S.formatShortDate(day)}.`, "sage");
-      return;
     }
     if (action === "toggle-supplement") {
       const day = actionEl.dataset.day;
@@ -1005,23 +1190,34 @@
       const idx = arr.indexOf(actionEl.dataset.id);
       if (idx >= 0) arr.splice(idx, 1);
       else arr.push(actionEl.dataset.id);
-      persist(); render(); return;
+      persist(); render();
+      api(`/api/planner/supplements/logs/${encodeURIComponent(day)}`, {
+        method: "PUT",
+        body: JSON.stringify({ supplementIds: arr })
+      }).catch((err) => handleApiError(err, "Could not save supplement log."));
+      return;
     }
     if (action === "delete-supplement") {
-      state.health.supplements = state.health.supplements.filter((s) => s.id !== actionEl.dataset.id);
-      persist(); render(); return;
+      const id = actionEl.dataset.id;
+      state.health.supplements = state.health.supplements.filter((s) => s.id !== id);
+      persist(); render();
+      api(`/api/planner/supplements/${encodeURIComponent(id)}`, { method: "DELETE" })
+        .catch((err) => handleApiError(err, "Could not delete supplement."));
+      return;
     }
     if (action === "set-mood") {
-      const w = S.getDayWellness(state, actionEl.dataset.day);
+      const day = actionEl.dataset.day;
+      const w = S.getDayWellness(state, day);
       w.mood = w.mood === actionEl.dataset.mood ? "" : actionEl.dataset.mood;
-      persist(); render(); return;
+      persist(); render(); syncWellnessLog(day); return;
     }
     if (action === "toggle-symptom") {
-      const w = S.getDayWellness(state, actionEl.dataset.day);
+      const day = actionEl.dataset.day;
+      const w = S.getDayWellness(state, day);
       const idx = w.symptoms.indexOf(actionEl.dataset.symptom);
       if (idx >= 0) w.symptoms.splice(idx, 1);
       else w.symptoms.push(actionEl.dataset.symptom);
-      persist(); render(); return;
+      persist(); render(); syncWellnessLog(day); return;
     }
     if (action === "open-book-modal") { openBookModal(null); return; }
     if (action === "edit-book") {
@@ -1030,8 +1226,12 @@
       return;
     }
     if (action === "delete-book") {
-      state.books = state.books.filter((b) => b.id !== actionEl.dataset.id);
-      persist(); render(); toast("Book removed from shelf."); return;
+      const id = actionEl.dataset.id;
+      state.books = state.books.filter((b) => b.id !== id);
+      persist(); render();
+      api(`/api/planner/books/${encodeURIComponent(id)}`, { method: "DELETE" })
+        .catch((err) => handleApiError(err, "Could not delete book."));
+      toast("Book removed from shelf."); return;
     }
     if (action === "bump-pages") {
       const b = state.books.find((x) => x.id === actionEl.dataset.id);
@@ -1043,17 +1243,34 @@
           toast(`Finished "${b.title}"! Celebrate your read.`, "sage");
         }
         persist(); render();
+        api(`/api/planner/books/${encodeURIComponent(b.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ currentPage: b.currentPage, status: b.status, completedDate: b.completedDate })
+        }).catch((err) => handleApiError(err, "Could not update reading progress."));
       }
       return;
     }
     if (action === "start-book") {
       const b = state.books.find((x) => x.id === actionEl.dataset.id);
-      if (b) { b.status = "reading"; persist(); render(); toast(`Started "${b.title}".`); }
+      if (b) {
+        b.status = "reading"; persist(); render();
+        api(`/api/planner/books/${encodeURIComponent(b.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ status: "reading" })
+        }).catch((err) => handleApiError(err, "Could not start book."));
+        toast(`Started "${b.title}".`);
+      }
       return;
     }
     if (action === "rate-book") {
       const b = state.books.find((x) => x.id === actionEl.dataset.id);
-      if (b) { b.rating = Number(actionEl.dataset.rating); persist(); render(); }
+      if (b) {
+        b.rating = Number(actionEl.dataset.rating); persist(); render();
+        api(`/api/planner/books/${encodeURIComponent(b.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ rating: b.rating })
+        }).catch((err) => handleApiError(err, "Could not rate book."));
+      }
       return;
     }
     if (action === "open-goal-modal") { openGoalModal(null); return; }
@@ -1063,100 +1280,139 @@
       return;
     }
     if (action === "delete-goal") {
-      state.goals = state.goals.filter((g) => g.id !== actionEl.dataset.id);
-      persist(); render(); toast("Goal removed."); return;
+      const id = actionEl.dataset.id;
+      state.goals = state.goals.filter((g) => g.id !== id);
+      persist(); render();
+      api(`/api/planner/goals/${encodeURIComponent(id)}`, { method: "DELETE" })
+        .catch((err) => handleApiError(err, "Could not delete goal."));
+      toast("Goal removed."); return;
     }
     if (action === "toggle-goal-subtask") {
       const g = state.goals.find((x) => x.id === actionEl.dataset.goal);
       const st = g?.subtasks.find((s) => s.id === actionEl.dataset.sub);
-      if (st) { st.done = !st.done; persist(); render(); }
+      if (st) {
+        st.done = !st.done; persist(); render();
+        api(`/api/planner/goals/${encodeURIComponent(g.id)}/subtasks/${encodeURIComponent(st.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ done: st.done })
+        }).catch((err) => handleApiError(err, "Could not update step."));
+      }
       return;
     }
     if (action === "delete-goal-subtask") {
       const g = state.goals.find((x) => x.id === actionEl.dataset.goal);
-      if (g) { g.subtasks = g.subtasks.filter((s) => s.id !== actionEl.dataset.sub); persist(); render(); }
+      const subId = actionEl.dataset.sub;
+      if (g) {
+        g.subtasks = g.subtasks.filter((s) => s.id !== subId); persist(); render();
+        api(`/api/planner/goals/${encodeURIComponent(g.id)}/subtasks/${encodeURIComponent(subId)}`, { method: "DELETE" })
+          .catch((err) => handleApiError(err, "Could not delete step."));
+      }
       return;
     }
     if (action === "send-subtask-to-week") {
       const g = state.goals.find((x) => x.id === actionEl.dataset.goal);
       const st = g?.subtasks.find((s) => s.id === actionEl.dataset.sub);
       if (st) {
-        state.tasks.push({
-          id: S.uid("t"),
-          title: st.title,
-          day: state.meta.activeDay,
-          time: "",
-          priority: "medium",
-          category: g.area || "Goals",
-          deadline: g.targetDate || "",
-          reminder: "",
-          notes: `From goal: ${g.title}`,
-          completed: false
-        });
-        persist();
-        toast("Scheduled into your weekly planner.", "sage");
+        api("/api/planner/tasks", {
+          method: "POST",
+          body: JSON.stringify({
+            title: st.title,
+            day: state.meta.activeDay,
+            time: "",
+            priority: "medium",
+            category: g.area || "Goals",
+            deadline: g.targetDate || "",
+            reminder: "",
+            notes: `From goal: ${g.title}`,
+            completed: false
+          })
+        })
+          .then((res) => {
+            if (res.task) state.tasks.push(res.task);
+            persist();
+            toast("Scheduled into your weekly planner.", "sage");
+          })
+          .catch((err) => handleApiError(err, "Could not schedule step."));
       }
       return;
     }
     if (action === "open-tx-modal") { openTxModal(null); return; }
     if (action === "edit-tx") {
-      const tx = state.finance?.transactions?.find((t) => t.id === actionEl.dataset.id);
+      const tx = pgFinance.transactions.find((t) => t.id === actionEl.dataset.id);
       if (tx) openTxModal(tx);
       return;
     }
     if (action === "delete-tx") {
-      if (state.finance?.transactions) {
-        state.finance.transactions = state.finance.transactions.filter((t) => t.id !== actionEl.dataset.id);
-        persist();
-        closeModal();
-        render();
-        toast("Entry removed.");
-      }
+      if (financeBusy) return;
+      financeBusy = true;
+      window.LifeSyncAuth.apiRequest(`/api/finance/transactions/${encodeURIComponent(actionEl.dataset.id)}`, {
+        method: "DELETE"
+      })
+        .then(() => {
+          closeModal();
+          toast("Entry removed.");
+          return loadFinanceFromServer();
+        })
+        .catch((err) => handleApiError(err, "Could not delete entry."))
+        .finally(() => { financeBusy = false; });
       return;
     }
     if (action === "open-savings-modal") { openSavingsModal(null); return; }
     if (action === "edit-savings") {
-      const sg = state.finance?.savingsGoals?.find((s) => s.id === actionEl.dataset.id);
+      const sg = pgFinance.savingsGoals.find((s) => s.id === actionEl.dataset.id);
       if (sg) openSavingsModal(sg);
       return;
     }
     if (action === "delete-savings") {
-      if (state.finance?.savingsGoals) {
-        state.finance.savingsGoals = state.finance.savingsGoals.filter((s) => s.id !== actionEl.dataset.id);
-        persist();
-        render();
-        toast("Savings goal removed.");
-      }
+      if (financeBusy) return;
+      financeBusy = true;
+      window.LifeSyncAuth.apiRequest(`/api/finance/savings/${encodeURIComponent(actionEl.dataset.id)}`, {
+        method: "DELETE"
+      })
+        .then(() => {
+          toast("Savings goal removed.");
+          return loadFinanceFromServer();
+        })
+        .catch((err) => handleApiError(err, "Could not delete savings goal."))
+        .finally(() => { financeBusy = false; });
       return;
     }
     if (action === "contribute-savings") {
-      const sg = state.finance?.savingsGoals?.find((s) => s.id === actionEl.dataset.id);
+      const sg = pgFinance.savingsGoals.find((s) => s.id === actionEl.dataset.id);
       if (sg) openContributeSavingsModal(sg);
       return;
     }
     if (action === "toggle-bill") {
-      const bl = state.finance?.bills?.find((b) => b.id === actionEl.dataset.id);
+      if (financeBusy) return;
       const mo = actionEl.dataset.month;
-      if (bl && mo) {
-        if (!Array.isArray(bl.paidMonths)) bl.paidMonths = [];
-        const idx = bl.paidMonths.indexOf(mo);
-        if (idx >= 0) bl.paidMonths.splice(idx, 1);
-        else {
-          bl.paidMonths.push(mo);
-          toast(`Marked "${bl.title}" paid.`, "sage");
-        }
-        persist();
-        render();
-      }
+      if (!mo) return;
+      financeBusy = true;
+      window.LifeSyncAuth.apiRequest(`/api/finance/bills/${encodeURIComponent(actionEl.dataset.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ toggleMonth: mo })
+      })
+        .then((res) => {
+          if (res.bill?.paidMonths?.includes(mo)) {
+            toast(`Marked "${res.bill.title}" paid.`, "sage");
+          }
+          return loadFinanceFromServer();
+        })
+        .catch((err) => handleApiError(err, "Could not update bill status."))
+        .finally(() => { financeBusy = false; });
       return;
     }
     if (action === "delete-bill") {
-      if (state.finance?.bills) {
-        state.finance.bills = state.finance.bills.filter((b) => b.id !== actionEl.dataset.id);
-        persist();
-        render();
-        toast("Bill removed.");
-      }
+      if (financeBusy) return;
+      financeBusy = true;
+      window.LifeSyncAuth.apiRequest(`/api/finance/bills/${encodeURIComponent(actionEl.dataset.id)}`, {
+        method: "DELETE"
+      })
+        .then(() => {
+          toast("Bill removed.");
+          return loadFinanceFromServer();
+        })
+        .catch((err) => handleApiError(err, "Could not delete bill."))
+        .finally(() => { financeBusy = false; });
     }
   });
 
@@ -1177,6 +1433,7 @@
 
     if (form.id === "task-modal-form") {
       e.preventDefault();
+      const submitBtn = form.querySelector('[type="submit"]');
       const fd = new FormData(form);
       const id = fd.get("id");
       const payload = {
@@ -1189,19 +1446,30 @@
         category: String(fd.get("category") || "Personal"),
         notes: String(fd.get("notes") || "")
       };
-      if (id) {
-        const existing = state.tasks.find((t) => t.id === id);
-        if (existing) Object.assign(existing, payload);
-        toast("Task updated.");
-      } else {
-        state.tasks.push({ id: S.uid("t"), ...payload, completed: false });
-        toast("Added to your planner.", "sage");
-      }
-      persist(); closeModal(); render(); return;
+      if (submitBtn) submitBtn.disabled = true;
+      api(id ? `/api/planner/tasks/${encodeURIComponent(id)}` : "/api/planner/tasks", {
+        method: id ? "PATCH" : "POST",
+        body: JSON.stringify(payload)
+      })
+        .then((res) => {
+          if (id) {
+            const existing = state.tasks.find((t) => t.id === id);
+            if (existing && res.task) Object.assign(existing, res.task);
+            toast("Task updated.");
+          } else if (res.task) {
+            state.tasks.push(res.task);
+            toast("Added to your planner.", "sage");
+          }
+          persist(); closeModal(); render();
+        })
+        .catch((err) => handleApiError(err, "Could not save task."))
+        .finally(() => { if (submitBtn) submitBtn.disabled = false; });
+      return;
     }
 
     if (form.id === "book-modal-form") {
       e.preventDefault();
+      const submitBtn = form.querySelector('[type="submit"]');
       const fd = new FormData(form);
       const id = fd.get("id");
       const totalPages = Math.max(1, Number(fd.get("totalPages")) || 250);
@@ -1216,25 +1484,34 @@
         currentPage,
         notes: String(fd.get("notes") || "").trim()
       };
-      if (id) {
-        const existing = state.books.find((b) => b.id === id);
-        if (existing) Object.assign(existing, payload);
-        toast("Book notes saved.");
-      } else {
-        state.books.unshift({
-          id: S.uid("b"),
-          ...payload,
-          rating: 0,
-          cover: S.BOOK_COVERS[state.books.length % S.BOOK_COVERS.length],
-          completedDate: status === "completed" ? state.meta.activeDay : ""
-        });
-        toast("Book added to your 2027 shelf.", "sage");
+      if (!id) {
+        payload.cover = S.BOOK_COVERS[state.books.length % S.BOOK_COVERS.length];
+        payload.completedDate = status === "completed" ? state.meta.activeDay : "";
       }
-      persist(); closeModal(); render(); return;
+      if (submitBtn) submitBtn.disabled = true;
+      api(id ? `/api/planner/books/${encodeURIComponent(id)}` : "/api/planner/books", {
+        method: id ? "PATCH" : "POST",
+        body: JSON.stringify(payload)
+      })
+        .then((res) => {
+          if (id) {
+            const existing = state.books.find((b) => b.id === id);
+            if (existing && res.book) Object.assign(existing, res.book);
+            toast("Book notes saved.");
+          } else if (res.book) {
+            state.books.unshift(res.book);
+            toast("Book added to your 2027 shelf.", "sage");
+          }
+          persist(); closeModal(); render();
+        })
+        .catch((err) => handleApiError(err, "Could not save book."))
+        .finally(() => { if (submitBtn) submitBtn.disabled = false; });
+      return;
     }
 
     if (form.id === "goal-modal-form") {
       e.preventDefault();
+      const submitBtn = form.querySelector('[type="submit"]');
       const fd = new FormData(form);
       const id = fd.get("id");
       const payload = {
@@ -1244,96 +1521,156 @@
         targetDate: String(fd.get("targetDate") || ""),
         why: String(fd.get("why") || "").trim()
       };
-      if (id) {
-        const existing = state.goals.find((g) => g.id === id);
-        if (existing) Object.assign(existing, payload);
-        toast("Goal updated.");
-      } else {
-        state.goals.unshift({ id: S.uid("g"), ...payload, subtasks: [] });
-        toast("Goal created — break it into gentle steps.", "sage");
-      }
-      persist(); closeModal(); render(); return;
+      if (submitBtn) submitBtn.disabled = true;
+      api(id ? `/api/planner/goals/${encodeURIComponent(id)}` : "/api/planner/goals", {
+        method: id ? "PATCH" : "POST",
+        body: JSON.stringify(payload)
+      })
+        .then((res) => {
+          if (id) {
+            const existing = state.goals.find((g) => g.id === id);
+            if (existing && res.goal) Object.assign(existing, res.goal);
+            toast("Goal updated.");
+          } else if (res.goal) {
+            state.goals.unshift(res.goal);
+            toast("Goal created — break it into gentle steps.", "sage");
+          }
+          persist(); closeModal(); render();
+        })
+        .catch((err) => handleApiError(err, "Could not save goal."))
+        .finally(() => { if (submitBtn) submitBtn.disabled = false; });
+      return;
     }
 
     if (form.id === "settings-form") {
       e.preventDefault();
+      const submitBtn = form.querySelector('[type="submit"]');
       const fd = new FormData(form);
-      state.meta.userName = String(fd.get("userName") || "Maya").trim();
-      state.meta.waterGoal = Math.max(4, Math.min(16, Number(fd.get("waterGoal")) || 8));
-      state.meta.readingGoal2027 = Math.max(1, Math.min(200, Number(fd.get("readingGoal2027")) || 24));
-      state.meta.cycleLength = Math.max(20, Math.min(42, Number(fd.get("cycleLength")) || 28));
-      state.meta.periodLength = Math.max(2, Math.min(10, Number(fd.get("periodLength")) || 5));
-      const newDay = String(fd.get("activeDay") || state.meta.activeDay);
-      state.meta.activeDay = newDay;
-      state.meta.weekStart = S.getMondayISO(newDay);
-      ui.routineDay = newDay;
-      ui.healthDay = newDay;
-      ui.mobileWeekDay = newDay;
-      persist(); closeModal(); render();
-      toast("Preferences saved.", "sage");
+      const userName = String(fd.get("userName") || "Maya").trim();
+      const waterGoal = Math.max(4, Math.min(16, Number(fd.get("waterGoal")) || 8));
+      const readingGoal2027 = Math.max(1, Math.min(200, Number(fd.get("readingGoal2027")) || 24));
+      const activeDay = String(fd.get("activeDay") || state.meta.activeDay);
+      const weekStart = S.getMondayISO(activeDay);
+
+      if (submitBtn) submitBtn.disabled = true;
+      api("/api/account/preferences", {
+        method: "PATCH",
+        body: JSON.stringify({ userName, waterGoal, readingGoal2027, activeDay, weekStart })
+      })
+        .then(() => {
+          state.meta.userName = userName;
+          state.meta.waterGoal = waterGoal;
+          state.meta.readingGoal2027 = readingGoal2027;
+          state.meta.activeDay = activeDay;
+          state.meta.weekStart = weekStart;
+          ui.routineDay = activeDay;
+          ui.healthDay = activeDay;
+          ui.mobileWeekDay = activeDay;
+          pgFinance.viewMonth = activeDay.slice(0, 7);
+          persist(); closeModal(); render();
+          toast("Preferences saved.", "sage");
+        })
+        .catch((err) => handleApiError(err, "Could not save preferences."))
+        .finally(() => { if (submitBtn) submitBtn.disabled = false; });
       return;
     }
 
     if (form.id === "tx-modal-form") {
       e.preventDefault();
-      if (!state.finance) state.finance = S.createSeedFinance();
+      if (financeBusy) return;
+      const submitBtn = form.querySelector('[type="submit"]');
       const fd = new FormData(form);
       const id = fd.get("id");
       const payload = {
         title: String(fd.get("title") || "").trim(),
         type: String(fd.get("type") || "expense"),
-        amount: Math.max(0, Number(fd.get("amount")) || 0),
+        amount: Number(fd.get("amount")),
         category: String(fd.get("category") || "Other"),
         date: String(fd.get("date") || state.meta.activeDay),
         method: String(fd.get("method") || "Card"),
         recurring: Boolean(fd.get("recurring")),
         note: String(fd.get("note") || "").trim()
       };
-      if (id) {
-        const existing = state.finance.transactions.find((t) => t.id === id);
-        if (existing) Object.assign(existing, payload);
-        toast("Entry updated.");
-      } else {
-        state.finance.transactions.unshift({ id: S.uid("tx"), ...payload });
-        toast("Entry added to Financial Tracker.", "sage");
-      }
-      persist(); closeModal(); render(); return;
+      financeBusy = true;
+      if (submitBtn) submitBtn.disabled = true;
+      const url = id ? `/api/finance/transactions/${encodeURIComponent(id)}` : "/api/finance/transactions";
+      window.LifeSyncAuth.apiRequest(url, {
+        method: id ? "PATCH" : "POST",
+        body: JSON.stringify(payload)
+      })
+        .then(() => {
+          closeModal();
+          toast(id ? "Entry updated." : "Entry added to Financial Tracker.", "sage");
+          return loadFinanceFromServer();
+        })
+        .catch((err) => handleApiError(err, "Could not save transaction."))
+        .finally(() => {
+          financeBusy = false;
+          if (submitBtn) submitBtn.disabled = false;
+        });
+      return;
     }
 
     if (form.id === "savings-modal-form") {
       e.preventDefault();
-      if (!state.finance) state.finance = S.createSeedFinance();
+      if (financeBusy) return;
+      const submitBtn = form.querySelector('[type="submit"]');
       const fd = new FormData(form);
       const id = fd.get("id");
       const payload = {
         title: String(fd.get("title") || "").trim(),
-        target: Math.max(1, Number(fd.get("target")) || 1),
-        saved: Math.max(0, Number(fd.get("saved")) || 0),
+        target: Number(fd.get("target")),
         targetDate: String(fd.get("targetDate") || ""),
         note: String(fd.get("note") || "").trim()
       };
-      if (id) {
-        const existing = state.finance.savingsGoals.find((s) => s.id === id);
-        if (existing) Object.assign(existing, payload);
-        toast("Savings goal updated.");
-      } else {
-        state.finance.savingsGoals.unshift({ id: S.uid("sg"), ...payload });
-        toast("Savings goal created.", "sage");
+      if (!id) {
+        payload.initialSaved = Number(fd.get("initialSaved") || 0);
       }
-      persist(); closeModal(); render(); return;
+      financeBusy = true;
+      if (submitBtn) submitBtn.disabled = true;
+      const url = id ? `/api/finance/savings/${encodeURIComponent(id)}` : "/api/finance/savings";
+      window.LifeSyncAuth.apiRequest(url, {
+        method: id ? "PATCH" : "POST",
+        body: JSON.stringify(payload)
+      })
+        .then(() => {
+          closeModal();
+          toast(id ? "Savings goal updated." : "Savings goal created.", "sage");
+          return loadFinanceFromServer();
+        })
+        .catch((err) => handleApiError(err, "Could not save savings goal."))
+        .finally(() => {
+          financeBusy = false;
+          if (submitBtn) submitBtn.disabled = false;
+        });
+      return;
     }
 
     if (form.id === "contribute-savings-form") {
       e.preventDefault();
+      if (financeBusy) return;
+      const submitBtn = form.querySelector('[type="submit"]');
       const fd = new FormData(form);
       const id = fd.get("id");
-      const addAmt = Math.max(0, Number(fd.get("amount")) || 0);
-      const sg = state.finance?.savingsGoals?.find((s) => s.id === id);
-      if (sg && addAmt > 0) {
-        sg.saved = Number(sg.saved || 0) + addAmt;
-        persist(); closeModal(); render();
-        toast(`Added ${S.formatMoney(addAmt, state.meta.currency || "INR")} to ${sg.title}.`, "sage");
-      }
+      const amount = Number(fd.get("amount"));
+      const sg = pgFinance.savingsGoals.find((s) => s.id === id);
+      if (!sg || !amount || amount <= 0) return;
+      financeBusy = true;
+      if (submitBtn) submitBtn.disabled = true;
+      window.LifeSyncAuth.apiRequest(`/api/finance/savings/${encodeURIComponent(id)}/contributions`, {
+        method: "POST",
+        body: JSON.stringify({ amount, date: state.meta.activeDay || new Date().toISOString().slice(0, 10) })
+      })
+        .then(() => {
+          closeModal();
+          toast(`Added ${S.formatMoney(amount, state.meta.currency || "INR")} to ${sg.title}.`, "sage");
+          return loadFinanceFromServer();
+        })
+        .catch((err) => handleApiError(err, "Could not add contribution."))
+        .finally(() => {
+          financeBusy = false;
+          if (submitBtn) submitBtn.disabled = false;
+        });
       return;
     }
 
@@ -1342,42 +1679,81 @@
       e.preventDefault();
       const fd = new FormData(form);
       const label = String(fd.get("label") || "").trim();
+      const listType = form.dataset.list;
       if (!label) return;
-      state.routines[form.dataset.list].push({ id: S.uid("r"), label });
-      persist(); render(); return;
+      api("/api/planner/routines/items", {
+        method: "POST",
+        body: JSON.stringify({ listType, label })
+      })
+        .then((res) => {
+          if (res.item) state.routines[listType].push({ id: res.item.id, label: res.item.label, color: res.item.color });
+          persist(); render();
+        })
+        .catch((err) => handleApiError(err, "Could not add routine step."));
+      return;
     }
     if (formType === "add-habit") {
       e.preventDefault();
       const fd = new FormData(form);
       const label = String(fd.get("label") || "").trim();
       if (!label) return;
-      state.routines.habits.push({ id: S.uid("h"), label, color: "#b87880" });
-      persist(); render(); return;
+      api("/api/planner/routines/items", {
+        method: "POST",
+        body: JSON.stringify({ listType: "habits", label, color: "#b87880" })
+      })
+        .then((res) => {
+          if (res.item) state.routines.habits.push({ id: res.item.id, label: res.item.label, color: res.item.color });
+          persist(); render();
+        })
+        .catch((err) => handleApiError(err, "Could not add habit."));
+      return;
     }
     if (formType === "add-supplement") {
       e.preventDefault();
       const fd = new FormData(form);
       const name = String(fd.get("name") || "").trim();
       if (!name) return;
-      state.health.supplements.push({
-        id: S.uid("sup"),
-        name,
-        dosage: String(fd.get("dosage") || "Daily").trim(),
-        timing: String(fd.get("timing") || "Morning"),
-        time: String(fd.get("time") || "08:00")
-      });
-      persist(); render(); toast("Supplement reminder added.", "sage"); return;
+      api("/api/planner/supplements", {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          dosage: String(fd.get("dosage") || "Daily").trim(),
+          timing: String(fd.get("timing") || "Morning"),
+          time: String(fd.get("time") || "08:00")
+        })
+      })
+        .then((res) => {
+          if (res.supplement) state.health.supplements.push(res.supplement);
+          persist(); render(); toast("Supplement reminder added.", "sage");
+        })
+        .catch((err) => handleApiError(err, "Could not add supplement."));
+      return;
     }
     if (formType === "add-bill") {
       e.preventDefault();
-      if (!state.finance) state.finance = S.createSeedFinance();
+      if (financeBusy) return;
+      const submitBtn = form.querySelector('[type="submit"]');
       const fd = new FormData(form);
       const title = String(fd.get("title") || "").trim();
-      const amount = Math.max(0, Number(fd.get("amount")) || 0);
-      const dueDay = Math.max(1, Math.min(31, Number(fd.get("dueDay")) || 15));
+      const amount = Number(fd.get("amount"));
+      const dueDay = Number(fd.get("dueDay") || 15);
       if (!title) return;
-      state.finance.bills.push({ id: S.uid("bl"), title, amount, dueDay, paidMonths: [] });
-      persist(); render(); toast("Bill added.", "sage"); return;
+      financeBusy = true;
+      if (submitBtn) submitBtn.disabled = true;
+      window.LifeSyncAuth.apiRequest("/api/finance/bills", {
+        method: "POST",
+        body: JSON.stringify({ title, amount, dueDay })
+      })
+        .then(() => {
+          toast("Bill added.", "sage");
+          return loadFinanceFromServer();
+        })
+        .catch((err) => handleApiError(err, "Could not add bill."))
+        .finally(() => {
+          financeBusy = false;
+          if (submitBtn) submitBtn.disabled = false;
+        });
+      return;
     }
     if (formType === "add-goal-subtask") {
       e.preventDefault();
@@ -1385,8 +1761,15 @@
       const title = String(fd.get("title") || "").trim();
       const g = state.goals.find((x) => x.id === form.dataset.goal);
       if (g && title) {
-        g.subtasks.push({ id: S.uid("gs"), title, done: false });
-        persist(); render();
+        api(`/api/planner/goals/${encodeURIComponent(g.id)}/subtasks`, {
+          method: "POST",
+          body: JSON.stringify({ title })
+        })
+          .then((res) => {
+            if (res.subtask) g.subtasks.push(res.subtask);
+            persist(); render();
+          })
+          .catch((err) => handleApiError(err, "Could not add step."));
       }
     }
   });
@@ -1398,10 +1781,43 @@
     }
   });
 
-  // Boot with URL hash support
+  // Boot with authentication check and URL hash support
   const initialHash = location.hash.replace("#", "");
   if (["dashboard", "brain-dump", "weekly", "routines", "health", "finance", "books", "goals"].includes(initialHash)) {
     ui.view = initialHash;
   }
-  render();
+
+  if (window.LifeSyncAuth) {
+    window.LifeSyncAuth.boot({
+      onAuthenticated(session) {
+        if (session?.user?.name) {
+          state.meta.userName = session.user.name;
+        }
+        if (session?.preferences?.currency) {
+          state.meta.currency = session.preferences.currency;
+        }
+        render();
+        loadPlannerFromServer();
+        loadFinanceFromServer();
+      },
+      onLoggedOut() {
+        state = S.createEmptyState();
+        pgFinance = {
+          viewMonth: (state.meta.activeDay || "2027-01-05").slice(0, 7),
+          monthlyBudget: 0,
+          budgetsByMonth: {},
+          transactions: [],
+          savingsGoals: [],
+          bills: [],
+          loading: false,
+          loaded: false,
+          error: ""
+        };
+        closeModal();
+        moreBackdrop.hidden = true;
+      }
+    });
+  } else {
+    render();
+  }
 })();
