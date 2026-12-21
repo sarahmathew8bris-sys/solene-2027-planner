@@ -84,3 +84,32 @@ npm start
 ```
 
 Open `http://localhost:4000` in your browser. Verify database connectivity at `http://localhost:4000/api/health`.
+
+---
+
+## Production Deployment (Single-Origin on Render)
+
+LifeSync is designed for **single-origin deployment** where Express serves both the public frontend assets (`index.html`, `styles.css`, `js/`, `assets/`) and `/api/*` from one HTTPS domain so first-party `HttpOnly` `SameSite=Lax` cookies and double-submit CSRF protection work natively.
+
+### 1. Required Environment Variables
+
+Set these in your Render Web Service environment (never commit real values):
+
+- `DATABASE_URL` — Neon PostgreSQL **pooled** connection string (`-pooler` host with `?sslmode=require&pgbouncer=true&connection_limit=5&pool_timeout=20`). In Neon Console → **Connection Details**, select **Pooled connection** and append `&pgbouncer=true&connection_limit=5&pool_timeout=20`.
+- `DIRECT_URL` *(optional; required if you uncomment `directUrl = env("DIRECT_URL")` in `backend/prisma/schema.prisma`)* — Neon PostgreSQL **direct** connection string (without `-pooler`, `?sslmode=require`). In Neon Console → **Connection Details**, select **Direct connection**.
+- `SESSION_SECRET` — Strong, random secret (minimum 16 characters; startup fails in production if missing or using the dev fallback)
+- `NODE_ENV` — `production`
+- `CORS_ORIGIN` *(optional)* — Comma-separated list of additional allowed origins if needed
+- `AUTH_RATE_LIMIT_MAX` *(optional)* — Max auth requests per 15-minute window per IP (default `25`)
+
+### 2. Render Web Service Commands
+
+- **Build Command:**
+  ```bash
+  cd backend && npm ci --include=dev && npx prisma generate
+  ```
+- **Start Command:**
+  ```bash
+  cd backend && npm run migrate:deploy && npm start
+  ```
+- **Health Check Path:** `/api/health`

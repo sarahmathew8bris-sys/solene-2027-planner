@@ -38,24 +38,28 @@ router.get("/state", async (req, res, next) => {
       wellnessLogs,
       brainDumps,
       savedNotes
-    ] = await Promise.all([
-      prisma.userPreference.findUnique({ where: { userId } }),
-      prisma.task.findMany({ where: { userId }, orderBy: { createdAt: "asc" } }),
-      prisma.plannerEntry.findMany({ where: { userId }, orderBy: { date: "desc" } }),
-      prisma.routineItem.findMany({ where: { userId }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }),
-      prisma.routineLog.findMany({ where: { userId } }),
-      prisma.goal.findMany({
-        where: { userId },
-        include: { subtasks: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] } },
-        orderBy: { createdAt: "desc" }
-      }),
-      prisma.book.findMany({ where: { userId }, orderBy: { createdAt: "desc" } }),
-      prisma.supplement.findMany({ where: { userId }, orderBy: { createdAt: "asc" } }),
-      prisma.supplementLog.findMany({ where: { userId } }),
-      prisma.wellnessLog.findMany({ where: { userId } }),
-      prisma.brainDump.findMany({ where: { userId }, orderBy: { createdAt: "desc" } }),
-      prisma.savedNote.findMany({ where: { userId }, orderBy: { createdAt: "desc" } })
-    ]);
+    ] = await prisma.withReadRetry(
+      () =>
+        Promise.all([
+          prisma.userPreference.findUnique({ where: { userId } }),
+          prisma.task.findMany({ where: { userId }, orderBy: { createdAt: "asc" } }),
+          prisma.plannerEntry.findMany({ where: { userId }, orderBy: { date: "desc" } }),
+          prisma.routineItem.findMany({ where: { userId }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }),
+          prisma.routineLog.findMany({ where: { userId } }),
+          prisma.goal.findMany({
+            where: { userId },
+            include: { subtasks: { orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] } },
+            orderBy: { createdAt: "desc" }
+          }),
+          prisma.book.findMany({ where: { userId }, orderBy: { createdAt: "desc" } }),
+          prisma.supplement.findMany({ where: { userId }, orderBy: { createdAt: "asc" } }),
+          prisma.supplementLog.findMany({ where: { userId } }),
+          prisma.wellnessLog.findMany({ where: { userId } }),
+          prisma.brainDump.findMany({ where: { userId }, orderBy: { createdAt: "desc" } }),
+          prisma.savedNote.findMany({ where: { userId }, orderBy: { createdAt: "desc" } })
+        ]),
+      { label: "planner.state" }
+    );
 
     const routines = { morning: [], night: [], skincareAM: [], skincarePM: [], habits: [], logs: {} };
     for (const item of routineItems) {

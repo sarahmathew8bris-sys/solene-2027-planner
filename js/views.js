@@ -1214,7 +1214,7 @@
 
         ${fin.error ? `
           <div class="auth-error mb-2" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px" role="alert">
-            <span>${esc(fin.error)}</span>
+            <span>${esc(fin.fromCache ? `Showing cached data — ${fin.error}` : fin.error)}</span>
             <button class="btn btn-outline btn-sm" id="fin-retry-btn" type="button">Retry</button>
           </div>` : ""}
 

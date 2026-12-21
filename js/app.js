@@ -35,7 +35,9 @@
     healthDay: state.meta.activeDay,
     bookFilter: "all",
     goalFilter: "all",
-    financeFilter: "all"
+    financeFilter: "all",
+    plannerStale: false,
+    plannerError: ""
   };
 
   const mainEl = document.getElementById("main-content");
@@ -93,6 +95,8 @@
       ui.routineDay = state.meta.activeDay;
       ui.healthDay = state.meta.activeDay;
       ui.mobileWeekDay = state.meta.activeDay;
+      ui.plannerStale = false;
+      ui.plannerError = "";
       pgFinance.viewMonth = (state.meta.activeDay || new Date().toISOString().slice(0, 10)).slice(0, 7);
       const uid = window.LifeSyncAuth?.getUser()?.id;
       if (uid && window.LifeSyncMigration) {
@@ -100,7 +104,15 @@
       }
       render();
     } catch (err) {
-      handleApiError(err, "Could not load planner data.");
+      if (err && err.status === 401 && window.LifeSyncAuth) {
+        window.LifeSyncAuth.showAuth("Your session expired. Please sign in again.");
+        return;
+      }
+      ui.plannerError = ui.plannerStale
+        ? "Showing cached planner data — could not refresh from server."
+        : (err?.message || "Could not load planner data.");
+      toast(ui.plannerError);
+      render();
     }
   }
 
@@ -151,6 +163,7 @@
       pgFinance.bills = billRes.bills || [];
       pgFinance.loaded = true;
       pgFinance.loading = false;
+      pgFinance.fromCache = false;
       pgFinance.error = "";
       const uid = window.LifeSyncAuth?.getUser()?.id;
       if (uid && window.LifeSyncMigration) {
@@ -1886,9 +1899,10 @@
           : null;
         if (cached?.planner) {
           state = cached.planner;
+          ui.plannerStale = true;
         }
         if (cached?.finance) {
-          pgFinance = { ...pgFinance, ...cached.finance, loading: false, error: "" };
+          pgFinance = { ...pgFinance, ...cached.finance, loading: false, fromCache: true, error: "" };
         }
         if (session?.user?.name) {
           state.meta.userName = session.user.name;

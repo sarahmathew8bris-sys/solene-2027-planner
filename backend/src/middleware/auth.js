@@ -4,13 +4,23 @@ const prisma = require("../db");
 const SESSION_COOKIE = "lifesync_session";
 const CSRF_COOKIE = "lifesync_csrf";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const DEV_SESSION_SECRET_FALLBACK = "lifesync-dev-session-secret-change-in-prod";
 
 function isProd() {
   return process.env.NODE_ENV === "production";
 }
 
+function validateProductionConfig() {
+  if (!isProd()) return;
+  const secret = String(process.env.SESSION_SECRET || "").trim();
+  if (!secret || secret === DEV_SESSION_SECRET_FALLBACK || secret.length < 16) {
+    throw new Error("Fatal: SESSION_SECRET must be set to a strong non-default value (min 16 chars) when NODE_ENV=production.");
+  }
+}
+
 function getSessionSecret() {
-  return process.env.SESSION_SECRET || "lifesync-dev-session-secret-change-in-prod";
+  validateProductionConfig();
+  return process.env.SESSION_SECRET || DEV_SESSION_SECRET_FALLBACK;
 }
 
 function hashToken(rawToken) {
@@ -123,14 +133,18 @@ async function requireAuth(req, res, next) {
     }
 
     const tokenHash = hashToken(rawToken);
-    const session = await prisma.session.findUnique({
-      where: { tokenHash },
-      include: {
-        user: {
-          include: { preferences: true }
-        }
-      }
-    });
+    const session = await prisma.withReadRetry(
+      () =>
+        prisma.session.findUnique({
+          where: { tokenHash },
+          include: {
+            user: {
+              include: { preferences: true }
+            }
+          }
+        }),
+      { label: "auth.sessionLookup" }
+    );
 
     if (!session) {
       res.clearCookie(SESSION_COOKIE, {
@@ -166,6 +180,8 @@ module.exports = {
   SESSION_COOKIE,
   CSRF_COOKIE,
   SESSION_TTL_MS,
+  DEV_SESSION_SECRET_FALLBACK,
+  validateProductionConfig,
   sanitizeUser,
   ensureCsrfCookie,
   requireCsrf,

@@ -149,10 +149,14 @@ router.get("/transactions", async (req, res, next) => {
       where.category = String(category);
     }
 
-    const rows = await prisma.financialTransaction.findMany({
-      where,
-      orderBy: [{ date: "desc" }, { createdAt: "desc" }]
-    });
+    const rows = await prisma.withReadRetry(
+      () =>
+        prisma.financialTransaction.findMany({
+          where,
+          orderBy: [{ date: "desc" }, { createdAt: "desc" }]
+        }),
+      { label: "finance.transactions" }
+    );
 
     return res.json({ transactions: rows.map(serializeTx) });
   } catch (err) {
@@ -305,10 +309,14 @@ router.get("/budgets", async (req, res, next) => {
       }
       where.month = String(req.query.month);
     }
-    const rows = await prisma.budget.findMany({
-      where,
-      orderBy: { month: "desc" }
-    });
+    const rows = await prisma.withReadRetry(
+      () =>
+        prisma.budget.findMany({
+          where,
+          orderBy: { month: "desc" }
+        }),
+      { label: "finance.budgets" }
+    );
     return res.json({ budgets: rows.map(serializeBudget) });
   } catch (err) {
     return next(err);
@@ -394,11 +402,15 @@ router.delete("/budgets/:id", requireCsrf, async (req, res, next) => {
 
 router.get("/savings", async (req, res, next) => {
   try {
-    const goals = await prisma.savingsGoal.findMany({
-      where: { userId: req.user.id },
-      include: { contributions: { orderBy: { createdAt: "desc" } } },
-      orderBy: { createdAt: "desc" }
-    });
+    const goals = await prisma.withReadRetry(
+      () =>
+        prisma.savingsGoal.findMany({
+          where: { userId: req.user.id },
+          include: { contributions: { orderBy: { createdAt: "desc" } } },
+          orderBy: { createdAt: "desc" }
+        }),
+      { label: "finance.savings" }
+    );
     return res.json({ savingsGoals: goals.map(serializeGoal) });
   } catch (err) {
     return next(err);
@@ -598,10 +610,14 @@ router.delete("/savings/:id/contributions/:contributionId", requireCsrf, async (
 
 router.get("/bills", async (req, res, next) => {
   try {
-    const rows = await prisma.bill.findMany({
-      where: { userId: req.user.id },
-      orderBy: [{ dueDay: "asc" }, { createdAt: "asc" }]
-    });
+    const rows = await prisma.withReadRetry(
+      () =>
+        prisma.bill.findMany({
+          where: { userId: req.user.id },
+          orderBy: [{ dueDay: "asc" }, { createdAt: "asc" }]
+        }),
+      { label: "finance.bills" }
+    );
     return res.json({ bills: rows.map(serializeBill) });
   } catch (err) {
     return next(err);
