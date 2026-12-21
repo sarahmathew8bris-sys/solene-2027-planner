@@ -1,0 +1,333 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  name         String
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  preferences           UserPreference?
+  tasks                 Task[]
+  plannerEntries        PlannerEntry[]
+  routineItems          RoutineItem[]
+  routineLogs           RoutineLog[]
+  goals                 Goal[]
+  books                 Book[]
+  supplements           Supplement[]
+  supplementLogs        SupplementLog[]
+  wellnessLogs          WellnessLog[]
+  financialTransactions FinancialTransaction[]
+  budgets               Budget[]
+  savingsGoals          SavingsGoal[]
+  bills                 Bill[]
+  brainDumps            BrainDump[]
+  savedNotes            SavedNote[]
+
+  @@map("users")
+}
+
+model UserPreference {
+  id              String   @id @default(cuid())
+  userId          String   @unique @map("user_id")
+  userName        String   @default("Maya") @map("user_name")
+  activeDay       String   @default("2027-01-05") @map("active_day")
+  weekStart       String   @default("2027-01-04") @map("week_start")
+  waterGoal       Int      @default(8) @map("water_goal")
+  readingGoal2027 Int      @default(24) @map("reading_goal_2027")
+  currency        String   @default("INR")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
+
+model Task {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  title     String
+  day       String?
+  time      String   @default("")
+  priority  String   @default("medium")
+  category  String   @default("Personal")
+  deadline  String   @default("")
+  reminder  String   @default("")
+  notes     String   @default("")
+  completed Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, day])
+  @@index([userId, completed])
+  @@map("tasks")
+}
+
+model PlannerEntry {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  date      String
+  title     String
+  entryType String   @default("note") @map("entry_type")
+  content   String   @default("")
+  metadata  Json?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date])
+  @@map("planner_entries")
+}
+
+model RoutineItem {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  listType  String   @map("list_type") // morning | night | skincareAM | skincarePM | habits
+  label     String
+  color     String   @default("#b87880")
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, listType])
+  @@map("routine_items")
+}
+
+model RoutineLog {
+  id              String   @id @default(cuid())
+  userId          String   @map("user_id")
+  date            String
+  morningIds      String[] @default([]) @map("morning_ids")
+  nightIds        String[] @default([]) @map("night_ids")
+  skincareAmIds   String[] @default([]) @map("skincare_am_ids")
+  skincarePmIds   String[] @default([]) @map("skincare_pm_ids")
+  habitIds        String[] @default([]) @map("habit_ids")
+  water           Int      @default(0)
+  sleepHours      Float    @default(7.5) @map("sleep_hours")
+  bedtime         String   @default("23:00")
+  wakeTime        String   @default("06:30") @map("wake_time")
+  sleepQuality    Int      @default(0) @map("sleep_quality")
+  exerciseType    String   @default("") @map("exercise_type")
+  exerciseMinutes Int      @default(0) @map("exercise_minutes")
+  exerciseNote    String   @default("") @map("exercise_note")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@index([userId, date])
+  @@map("routine_logs")
+}
+
+model Goal {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  title      String
+  timeframe  String   @default("monthly") // yearly | monthly | weekly
+  area       String   @default("Personal")
+  targetDate String   @default("") @map("target_date")
+  why        String   @default("")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subtasks GoalSubtask[]
+
+  @@index([userId, timeframe])
+  @@map("goals")
+}
+
+model GoalSubtask {
+  id        String   @id @default(cuid())
+  goalId    String   @map("goal_id")
+  title     String
+  done      Boolean  @default(false)
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  goal Goal @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  @@index([goalId])
+  @@map("goal_subtasks")
+}
+
+model Book {
+  id            String   @id @default(cuid())
+  userId        String   @map("user_id")
+  title         String
+  author        String   @default("")
+  genre         String   @default("")
+  status        String   @default("to-read") // to-read | reading | completed
+  totalPages    Int      @default(250) @map("total_pages")
+  currentPage   Int      @default(0) @map("current_page")
+  rating        Int      @default(0)
+  cover         String   @default("")
+  notes         String   @default("")
+  completedDate String   @default("") @map("completed_date")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@map("books")
+}
+
+model Supplement {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  name      String
+  dosage    String   @default("Daily")
+  timing    String   @default("Morning")
+  time      String   @default("08:00")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("supplements")
+}
+
+model SupplementLog {
+  id            String   @id @default(cuid())
+  userId        String   @map("user_id")
+  date          String
+  supplementIds String[] @default([]) @map("supplement_ids")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@index([userId, date])
+  @@map("supplement_logs")
+}
+
+model WellnessLog {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  date      String
+  mood      String   @default("")
+  energy    Int      @default(3)
+  stress    Int      @default(2)
+  symptoms  String[] @default([])
+  note      String   @default("")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@index([userId, date])
+  @@map("wellness_logs")
+}
+
+model FinancialTransaction {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  title     String
+  type      String   @default("expense") // expense | income
+  amount    Decimal  @db.Decimal(12, 2)
+  category  String   @default("Other")
+  date      String
+  method    String   @default("Card")
+  recurring Boolean  @default(false)
+  note      String   @default("")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date])
+  @@index([userId, type])
+  @@map("financial_transactions")
+}
+
+model Budget {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  month     String // YYYY-MM
+  amount    Decimal  @db.Decimal(12, 2)
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, month])
+  @@index([userId, month])
+  @@map("budgets")
+}
+
+model SavingsGoal {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  title      String
+  target     Decimal  @db.Decimal(12, 2)
+  saved      Decimal  @default(0) @db.Decimal(12, 2)
+  targetDate String   @default("") @map("target_date")
+  note       String   @default("")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("savings_goals")
+}
+
+model Bill {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  title      String
+  amount     Decimal  @db.Decimal(12, 2)
+  dueDay     Int      @default(15) @map("due_day")
+  paidMonths String[] @default([]) @map("paid_months")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("bills")
+}
+
+model BrainDump {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  raw       String
+  date      String
+  itemCount Int      @default(0) @map("item_count")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date])
+  @@map("brain_dumps")
+}
+
+model SavedNote {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  text      String
+  category  String   @default("Idea") // Idea | Reminder
+  date      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, category])
+  @@map("saved_notes")
+}
