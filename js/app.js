@@ -157,11 +157,25 @@
       toast("Select at least one item to add.");
       return;
     }
-    let counts = { task: 0, note: 0, book: 0, habit: 0, goal: 0 };
+    let counts = { task: 0, note: 0, book: 0, habit: 0, goal: 0, finance: 0 };
 
     selected.forEach((item) => {
       const title = item.title.trim();
-      if (item.destination === "task") {
+      if (item.destination === "finance") {
+        if (!state.finance) state.finance = S.createSeedFinance();
+        state.finance.transactions.unshift({
+          id: S.uid("tx"),
+          title,
+          type: item.financeType === "income" ? "income" : "expense",
+          amount: Math.max(0, Number(item.amount) || 0),
+          category: item.financeCategory || item.category || "Other",
+          date: item.day || state.meta.activeDay,
+          method: "Card",
+          recurring: false,
+          note: "Added via AI Brain Dump"
+        });
+        counts.finance += 1;
+      } else if (item.destination === "task") {
         state.tasks.push({
           id: S.uid("t"),
           title,
@@ -231,6 +245,7 @@
     render();
     const parts = [];
     if (counts.task) parts.push(`${counts.task} task${counts.task > 1 ? "s" : ""}`);
+    if (counts.finance) parts.push(`${counts.finance} finance entr${counts.finance > 1 ? "ies" : "y"}`);
     if (counts.note) parts.push(`${counts.note} note${counts.note > 1 ? "s" : ""}`);
     if (counts.book) parts.push(`${counts.book} book${counts.book > 1 ? "s" : ""}`);
     if (counts.habit) parts.push(`${counts.habit} habit${counts.habit > 1 ? "s" : ""}`);
@@ -365,6 +380,28 @@
         persist();
         render();
         toast(`2027 reading goal updated to ${state.meta.readingGoal2027} books.`);
+      });
+    }
+  }
+
+  function bindFinanceInputs() {
+    const currencySel = document.getElementById("finance-currency-select");
+    if (currencySel) {
+      currencySel.addEventListener("change", () => {
+        state.meta.currency = currencySel.value;
+        persist();
+        render();
+        toast(`Currency set to ${S.CURRENCIES[currencySel.value]?.label || currencySel.value}.`, "sage");
+      });
+    }
+    const budgetInput = document.getElementById("monthly-budget-input");
+    if (budgetInput) {
+      budgetInput.addEventListener("change", () => {
+        if (!state.finance) state.finance = S.createSeedFinance();
+        state.finance.monthlyBudget = Math.max(0, Number(budgetInput.value) || 0);
+        persist();
+        render();
+        toast("Monthly budget updated.", "sage");
       });
     }
   }
@@ -545,6 +582,133 @@
     `);
   }
 
+  function openTxModal(tx = null) {
+    const isEdit = Boolean(tx);
+    const defaultDate = state.meta.activeDay || "2027-01-05";
+    openModal(`
+      <div class="modal-head">
+        <h2 class="modal-title" id="modal-title">${isEdit ? "Edit Entry" : "New Financial Entry"}</h2>
+        <button class="icon-btn" data-action="close-modal" type="button" aria-label="Close">✕</button>
+      </div>
+      <form id="tx-modal-form" class="form-stack">
+        <input type="hidden" name="id" value="${isEdit ? esc(tx.id) : ""}" />
+        <label class="field">
+          <span class="field-label">Description</span>
+          <input class="input" name="title" required placeholder="e.g. Matcha & pastry" value="${isEdit ? esc(tx.title) : ""}" />
+        </label>
+        <div class="form-grid">
+          <label class="field">
+            <span class="field-label">Type</span>
+            <select class="select" name="type">
+              <option value="expense" ${!tx || tx.type === "expense" ? "selected" : ""}>Expense</option>
+              <option value="income" ${tx?.type === "income" ? "selected" : ""}>Income</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">Amount</span>
+            <input class="input" type="number" min="0" step="0.01" name="amount" required placeholder="0" value="${isEdit ? Number(tx.amount || 0) : ""}" />
+          </label>
+        </div>
+        <div class="form-grid">
+          <label class="field">
+            <span class="field-label">Category</span>
+            <select class="select" name="category">
+              ${S.FINANCE_CATEGORIES.map((c) => `<option value="${esc(c)}" ${tx?.category === c ? "selected" : ""}>${esc(c)}</option>`).join("")}
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">Date</span>
+            <input class="input" type="date" name="date" required value="${isEdit ? esc(tx.date || defaultDate) : esc(defaultDate)}" />
+          </label>
+        </div>
+        <div class="form-grid">
+          <label class="field">
+            <span class="field-label">Payment method</span>
+            <select class="select" name="method">
+              ${["UPI", "Card", "Bank", "Cash"].map((m) => `<option value="${m}" ${tx?.method === m ? "selected" : ""}>${m}</option>`).join("")}
+            </select>
+          </label>
+          <label class="field" style="justify-content:flex-end">
+            <span class="field-label">Frequency</span>
+            <label style="display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--border-strong);border-radius:12px;background:var(--ivory);cursor:pointer">
+              <input type="checkbox" name="recurring" ${tx?.recurring ? "checked" : ""} />
+              <span class="text-sm">Recurring monthly</span>
+            </label>
+          </label>
+        </div>
+        <label class="field">
+          <span class="field-label">Note</span>
+          <textarea class="textarea" name="note" placeholder="Optional context…">${isEdit ? esc(tx.note || "") : ""}</textarea>
+        </label>
+        <div class="modal-footer">
+          ${isEdit ? `<button class="btn btn-danger" style="margin-right:auto" data-action="delete-tx" data-id="${esc(tx.id)}" type="button">Delete</button>` : ""}
+          <button class="btn btn-outline" data-action="close-modal" type="button">Cancel</button>
+          <button class="btn btn-primary" type="submit">${isEdit ? "Save Entry" : "Add Entry"}</button>
+        </div>
+      </form>
+    `);
+  }
+
+  function openSavingsModal(sg = null) {
+    const isEdit = Boolean(sg);
+    openModal(`
+      <div class="modal-head">
+        <h2 class="modal-title" id="modal-title">${isEdit ? "Edit Savings Goal" : "New Savings Goal"}</h2>
+        <button class="icon-btn" data-action="close-modal" type="button" aria-label="Close">✕</button>
+      </div>
+      <form id="savings-modal-form" class="form-stack">
+        <input type="hidden" name="id" value="${isEdit ? esc(sg.id) : ""}" />
+        <label class="field">
+          <span class="field-label">Goal name</span>
+          <input class="input" name="title" required placeholder="e.g. Autumn Travel Fund" value="${isEdit ? esc(sg.title) : ""}" />
+        </label>
+        <div class="form-grid">
+          <label class="field">
+            <span class="field-label">Target amount</span>
+            <input class="input" type="number" min="1" step="1" name="target" required value="${isEdit ? Number(sg.target || 0) : ""}" />
+          </label>
+          <label class="field">
+            <span class="field-label">Saved so far</span>
+            <input class="input" type="number" min="0" step="1" name="saved" value="${isEdit ? Number(sg.saved || 0) : 0}" />
+          </label>
+        </div>
+        <label class="field">
+          <span class="field-label">Target date</span>
+          <input class="input" type="date" name="targetDate" value="${isEdit ? esc(sg.targetDate || "") : "2027-12-31"}" />
+        </label>
+        <label class="field">
+          <span class="field-label">Note</span>
+          <textarea class="textarea" name="note" placeholder="What this savings cushion supports…">${isEdit ? esc(sg.note || "") : ""}</textarea>
+        </label>
+        <div class="modal-footer">
+          <button class="btn btn-outline" data-action="close-modal" type="button">Cancel</button>
+          <button class="btn btn-primary" type="submit">${isEdit ? "Save Goal" : "Create Goal"}</button>
+        </div>
+      </form>
+    `);
+  }
+
+  function openContributeSavingsModal(sg) {
+    openModal(`
+      <div class="modal-head">
+        <h2 class="modal-title" id="modal-title">Add Funds</h2>
+        <button class="icon-btn" data-action="close-modal" type="button" aria-label="Close">✕</button>
+      </div>
+      <form id="contribute-savings-form" class="form-stack">
+        <input type="hidden" name="id" value="${esc(sg.id)}" />
+        <p class="text-sm text-secondary">Adding to <strong>${esc(sg.title)}</strong></p>
+        <label class="field">
+          <span class="field-label">Amount to add</span>
+          <input class="input" type="number" min="1" step="1" name="amount" required placeholder="e.g. 2000" autofocus />
+        </label>
+        <div class="modal-footer">
+          <button class="btn btn-outline" data-action="close-modal" type="button">Cancel</button>
+          <button class="btn btn-primary" type="submit">Add Funds</button>
+        </div>
+      </form>
+    `);
+  }
+
   function openSettingsModal() {
     openModal(`
       <div class="modal-head">
@@ -691,6 +855,20 @@
 
     const gfBtn = e.target.closest("[data-goal-filter]");
     if (gfBtn) { ui.goalFilter = gfBtn.dataset.goalFilter; render(); return; }
+
+    const ffBtn = e.target.closest("[data-fin-filter]");
+    if (ffBtn) { ui.financeFilter = ffBtn.dataset.finFilter; render(); return; }
+
+    if (e.target.closest("#fin-prev-mo, #fin-next-mo")) {
+      if (!state.finance) state.finance = S.createSeedFinance();
+      const dir = e.target.closest("#fin-prev-mo") ? -1 : 1;
+      const [yr, mo] = (state.finance.viewMonth || "2027-01").split("-").map(Number);
+      const d = new Date(yr, mo - 1 + dir, 1);
+      state.finance.viewMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      persist();
+      render();
+      return;
+    }
 
     if (e.target.closest("#cycle-prev-mo, #cycle-next-mo")) {
       const dir = e.target.closest("#cycle-prev-mo") ? -1 : 1;
@@ -918,6 +1096,67 @@
         persist();
         toast("Scheduled into your weekly planner.", "sage");
       }
+      return;
+    }
+    if (action === "open-tx-modal") { openTxModal(null); return; }
+    if (action === "edit-tx") {
+      const tx = state.finance?.transactions?.find((t) => t.id === actionEl.dataset.id);
+      if (tx) openTxModal(tx);
+      return;
+    }
+    if (action === "delete-tx") {
+      if (state.finance?.transactions) {
+        state.finance.transactions = state.finance.transactions.filter((t) => t.id !== actionEl.dataset.id);
+        persist();
+        closeModal();
+        render();
+        toast("Entry removed.");
+      }
+      return;
+    }
+    if (action === "open-savings-modal") { openSavingsModal(null); return; }
+    if (action === "edit-savings") {
+      const sg = state.finance?.savingsGoals?.find((s) => s.id === actionEl.dataset.id);
+      if (sg) openSavingsModal(sg);
+      return;
+    }
+    if (action === "delete-savings") {
+      if (state.finance?.savingsGoals) {
+        state.finance.savingsGoals = state.finance.savingsGoals.filter((s) => s.id !== actionEl.dataset.id);
+        persist();
+        render();
+        toast("Savings goal removed.");
+      }
+      return;
+    }
+    if (action === "contribute-savings") {
+      const sg = state.finance?.savingsGoals?.find((s) => s.id === actionEl.dataset.id);
+      if (sg) openContributeSavingsModal(sg);
+      return;
+    }
+    if (action === "toggle-bill") {
+      const bl = state.finance?.bills?.find((b) => b.id === actionEl.dataset.id);
+      const mo = actionEl.dataset.month;
+      if (bl && mo) {
+        if (!Array.isArray(bl.paidMonths)) bl.paidMonths = [];
+        const idx = bl.paidMonths.indexOf(mo);
+        if (idx >= 0) bl.paidMonths.splice(idx, 1);
+        else {
+          bl.paidMonths.push(mo);
+          toast(`Marked "${bl.title}" paid.`, "sage");
+        }
+        persist();
+        render();
+      }
+      return;
+    }
+    if (action === "delete-bill") {
+      if (state.finance?.bills) {
+        state.finance.bills = state.finance.bills.filter((b) => b.id !== actionEl.dataset.id);
+        persist();
+        render();
+        toast("Bill removed.");
+      }
     }
   });
 
@@ -1035,6 +1274,69 @@
       return;
     }
 
+    if (form.id === "tx-modal-form") {
+      e.preventDefault();
+      if (!state.finance) state.finance = S.createSeedFinance();
+      const fd = new FormData(form);
+      const id = fd.get("id");
+      const payload = {
+        title: String(fd.get("title") || "").trim(),
+        type: String(fd.get("type") || "expense"),
+        amount: Math.max(0, Number(fd.get("amount")) || 0),
+        category: String(fd.get("category") || "Other"),
+        date: String(fd.get("date") || state.meta.activeDay),
+        method: String(fd.get("method") || "Card"),
+        recurring: Boolean(fd.get("recurring")),
+        note: String(fd.get("note") || "").trim()
+      };
+      if (id) {
+        const existing = state.finance.transactions.find((t) => t.id === id);
+        if (existing) Object.assign(existing, payload);
+        toast("Entry updated.");
+      } else {
+        state.finance.transactions.unshift({ id: S.uid("tx"), ...payload });
+        toast("Entry added to Financial Tracker.", "sage");
+      }
+      persist(); closeModal(); render(); return;
+    }
+
+    if (form.id === "savings-modal-form") {
+      e.preventDefault();
+      if (!state.finance) state.finance = S.createSeedFinance();
+      const fd = new FormData(form);
+      const id = fd.get("id");
+      const payload = {
+        title: String(fd.get("title") || "").trim(),
+        target: Math.max(1, Number(fd.get("target")) || 1),
+        saved: Math.max(0, Number(fd.get("saved")) || 0),
+        targetDate: String(fd.get("targetDate") || ""),
+        note: String(fd.get("note") || "").trim()
+      };
+      if (id) {
+        const existing = state.finance.savingsGoals.find((s) => s.id === id);
+        if (existing) Object.assign(existing, payload);
+        toast("Savings goal updated.");
+      } else {
+        state.finance.savingsGoals.unshift({ id: S.uid("sg"), ...payload });
+        toast("Savings goal created.", "sage");
+      }
+      persist(); closeModal(); render(); return;
+    }
+
+    if (form.id === "contribute-savings-form") {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const id = fd.get("id");
+      const addAmt = Math.max(0, Number(fd.get("amount")) || 0);
+      const sg = state.finance?.savingsGoals?.find((s) => s.id === id);
+      if (sg && addAmt > 0) {
+        sg.saved = Number(sg.saved || 0) + addAmt;
+        persist(); closeModal(); render();
+        toast(`Added ${S.formatMoney(addAmt, state.meta.currency || "INR")} to ${sg.title}.`, "sage");
+      }
+      return;
+    }
+
     const formType = form.dataset.form;
     if (formType === "add-routine-item") {
       e.preventDefault();
@@ -1066,6 +1368,17 @@
       });
       persist(); render(); toast("Supplement reminder added.", "sage"); return;
     }
+    if (formType === "add-bill") {
+      e.preventDefault();
+      if (!state.finance) state.finance = S.createSeedFinance();
+      const fd = new FormData(form);
+      const title = String(fd.get("title") || "").trim();
+      const amount = Math.max(0, Number(fd.get("amount")) || 0);
+      const dueDay = Math.max(1, Math.min(31, Number(fd.get("dueDay")) || 15));
+      if (!title) return;
+      state.finance.bills.push({ id: S.uid("bl"), title, amount, dueDay, paidMonths: [] });
+      persist(); render(); toast("Bill added.", "sage"); return;
+    }
     if (formType === "add-goal-subtask") {
       e.preventDefault();
       const fd = new FormData(form);
@@ -1087,7 +1400,7 @@
 
   // Boot with URL hash support
   const initialHash = location.hash.replace("#", "");
-  if (["dashboard", "brain-dump", "weekly", "routines", "health", "books", "goals"].includes(initialHash)) {
+  if (["dashboard", "brain-dump", "weekly", "routines", "health", "finance", "books", "goals"].includes(initialHash)) {
     ui.view = initialHash;
   }
   render();
