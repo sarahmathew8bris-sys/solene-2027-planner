@@ -387,7 +387,8 @@ router.post("/routines/items", requireCsrf, async (req, res, next) => {
   try {
     const listType = String(req.body?.listType || "");
     const label = String(req.body?.label || "").trim();
-    const color = String(req.body?.color || "#b87880").slice(0, 20);
+    const rawColor = String(req.body?.color || "#b87880").trim();
+    const color = /^#[0-9a-fA-F]{3,8}$/.test(rawColor) ? rawColor : "#b87880";
     if (!ROUTINE_LIST_TYPES.includes(listType)) {
       return res.status(400).json({ error: "Invalid routine list type." });
     }
@@ -655,7 +656,8 @@ router.post("/books", requireCsrf, async (req, res, next) => {
     let currentPage = Math.max(0, Math.min(totalPages, Math.round(Number(req.body?.currentPage) || 0)));
     if (status === "completed") currentPage = totalPages;
     const rating = Math.max(0, Math.min(5, Math.round(Number(req.body?.rating) || 0)));
-    const cover = String(req.body?.cover || "").slice(0, 200);
+    const rawCover = String(req.body?.cover || "").trim().slice(0, 200);
+    const cover = /^linear-gradient\(155deg,\s*#[0-9a-fA-F]{6},\s*#[0-9a-fA-F]{6}\)$/.test(rawCover) ? rawCover : "";
     const notes = String(req.body?.notes || "").slice(0, 2000);
     const completedDate = String(req.body?.completedDate || "");
 

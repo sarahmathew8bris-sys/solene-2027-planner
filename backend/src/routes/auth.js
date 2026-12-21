@@ -1,6 +1,6 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
-const rateLimit = require("express-rate-limit");
+const { rateLimit } = require("express-rate-limit");
 const prisma = require("../db");
 const {
   sanitizeUser,

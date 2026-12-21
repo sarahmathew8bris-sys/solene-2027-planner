@@ -1476,11 +1476,14 @@
   });
 
   /* ---------- Global Form Submissions ---------- */
-  document.addEventListener("submit", (e) => {
+  function handleFormSubmit(e) {
     const form = e.target;
+    if (!form || !form.tagName || form.tagName !== "FORM") return;
+    const formId = form.getAttribute ? (form.getAttribute("id") || "") : (form.id || "");
+    if (formId === "auth-form") return;
+    e.preventDefault();
 
-    if (form.id === "quick-dump-form") {
-      e.preventDefault();
+    if (formId === "quick-dump-form") {
       const input = document.getElementById("quick-dump-input");
       const val = input?.value.trim();
       if (!val) return;
@@ -1490,7 +1493,7 @@
       return;
     }
 
-    if (form.id === "task-modal-form") {
+    if (formId === "task-modal-form") {
       e.preventDefault();
       const submitBtn = form.querySelector('[type="submit"]');
       const fd = new FormData(form);
@@ -1526,7 +1529,7 @@
       return;
     }
 
-    if (form.id === "book-modal-form") {
+    if (formId === "book-modal-form") {
       e.preventDefault();
       const submitBtn = form.querySelector('[type="submit"]');
       const fd = new FormData(form);
@@ -1568,7 +1571,7 @@
       return;
     }
 
-    if (form.id === "goal-modal-form") {
+    if (formId === "goal-modal-form") {
       e.preventDefault();
       const submitBtn = form.querySelector('[type="submit"]');
       const fd = new FormData(form);
@@ -1601,7 +1604,7 @@
       return;
     }
 
-    if (form.id === "migration-modal-form") {
+    if (formId === "migration-modal-form") {
       e.preventDefault();
       const submitBtn = form.querySelector('[type="submit"]');
       const fd = new FormData(form);
@@ -1628,7 +1631,7 @@
       return;
     }
 
-    if (form.id === "settings-form") {
+    if (formId === "settings-form") {
       e.preventDefault();
       const submitBtn = form.querySelector('[type="submit"]');
       const fd = new FormData(form);
@@ -1661,7 +1664,7 @@
       return;
     }
 
-    if (form.id === "tx-modal-form") {
+    if (formId === "tx-modal-form") {
       e.preventDefault();
       if (financeBusy) return;
       const submitBtn = form.querySelector('[type="submit"]');
@@ -1697,7 +1700,7 @@
       return;
     }
 
-    if (form.id === "savings-modal-form") {
+    if (formId === "savings-modal-form") {
       e.preventDefault();
       if (financeBusy) return;
       const submitBtn = form.querySelector('[type="submit"]');
@@ -1732,7 +1735,7 @@
       return;
     }
 
-    if (form.id === "contribute-savings-form") {
+    if (formId === "contribute-savings-form") {
       e.preventDefault();
       if (financeBusy) return;
       const submitBtn = form.querySelector('[type="submit"]');
@@ -1858,7 +1861,8 @@
           .catch((err) => handleApiError(err, "Could not add step."));
       }
     }
-  });
+  }
+  document.addEventListener("submit", handleFormSubmit, true);
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
