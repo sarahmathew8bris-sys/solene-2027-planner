@@ -77,10 +77,18 @@
     }).catch((err) => handleApiError(err, "Could not save wellness log."));
   }
 
+  function isSameActiveUser(requestUserId) {
+    if (!requestUserId || currentUserId !== requestUserId) return false;
+    const authUid = window.LifeSyncAuth?.getUser ? window.LifeSyncAuth.getUser()?.id : currentUserId;
+    return authUid === requestUserId;
+  }
+
   async function loadPlannerFromServer() {
-    if (!window.LifeSyncAuth) return;
+    const requestUserId = currentUserId || window.LifeSyncAuth?.getUser?.()?.id || null;
+    if (!window.LifeSyncAuth || !requestUserId) return;
     try {
       const data = await api("/api/planner/state");
+      if (!isSameActiveUser(requestUserId)) return;
       state = {
         meta: data.meta || S.createEmptyState().meta,
         tasks: data.tasks || [],
@@ -104,7 +112,9 @@
       }
       render();
     } catch (err) {
+      if (!isSameActiveUser(requestUserId)) return;
       if (err && err.status === 401 && window.LifeSyncAuth) {
+        resetClientSessionState();
         window.LifeSyncAuth.showAuth("Your session expired. Please sign in again.");
         return;
       }
@@ -131,6 +141,7 @@
 
   function handleApiError(err, fallbackMsg = "Could not sync with server.") {
     if (err && err.status === 401 && window.LifeSyncAuth) {
+      resetClientSessionState();
       window.LifeSyncAuth.showAuth("Your session expired. Please sign in again.");
       return;
     }
@@ -138,7 +149,8 @@
   }
 
   async function loadFinanceFromServer() {
-    if (!window.LifeSyncAuth) return;
+    const requestUserId = currentUserId || window.LifeSyncAuth?.getUser?.()?.id || null;
+    if (!window.LifeSyncAuth || !requestUserId) return;
     pgFinance.loading = true;
     pgFinance.error = "";
     if (ui.view === "finance") render();
@@ -150,6 +162,7 @@
         window.LifeSyncAuth.apiRequest("/api/finance/savings"),
         window.LifeSyncAuth.apiRequest("/api/finance/bills")
       ]);
+      if (!isSameActiveUser(requestUserId)) return;
 
       const budgetsByMonth = {};
       (budRes.budgets || []).forEach((b) => {
@@ -171,8 +184,10 @@
       }
       render();
     } catch (err) {
+      if (!isSameActiveUser(requestUserId)) return;
       pgFinance.loading = false;
       if (err && err.status === 401 && window.LifeSyncAuth) {
+        resetClientSessionState();
         window.LifeSyncAuth.showAuth("Your session expired. Please sign in again.");
         return;
       }
@@ -267,17 +282,30 @@
     onError: (msg) => toast(msg)
   });
 
+  let dumpParseToken = 0;
+  let dumpParseTimer = null;
+
   function triggerAIParse(rawText) {
     const clean = (rawText || "").trim();
     if (!clean) {
       toast("Write or speak a thought first so AI can organize it.");
       return;
     }
+    if (dumpParseTimer) {
+      clearTimeout(dumpParseTimer);
+      dumpParseTimer = null;
+    }
+    const parseToken = ++dumpParseToken;
+    const parseUserId = currentUserId;
     ui.dumpDraft = clean;
     ui.dumpLoading = true;
     render();
 
-    setTimeout(() => {
+    dumpParseTimer = setTimeout(() => {
+      dumpParseTimer = null;
+      if (parseToken !== dumpParseToken || !currentUserId || currentUserId !== parseUserId) {
+        return;
+      }
       ui.dumpParsed = AI.parseBrainDump(clean, state);
       ui.dumpLoading = false;
       render();
@@ -1353,11 +1381,38 @@
     }
     if (action === "delete-goal") {
       const id = actionEl.dataset.id;
+      const reqUserId = currentUserId;
+      const goalIndex = state.goals.findIndex((g) => g.id === id);
+      if (goalIndex === -1) return;
+      const removedGoal = state.goals[goalIndex];
+      const subIds = new Set((removedGoal.subtasks || []).map((s) => s.id));
+      const removedTasks = subIds.size
+        ? state.tasks.filter((t) => t.goalSubtaskId && subIds.has(t.goalSubtaskId))
+        : [];
       state.goals = state.goals.filter((g) => g.id !== id);
+      if (subIds.size) {
+        state.tasks = state.tasks.filter((t) => !t.goalSubtaskId || !subIds.has(t.goalSubtaskId));
+      }
       persist(); render();
       api(`/api/planner/goals/${encodeURIComponent(id)}`, { method: "DELETE" })
-        .catch((err) => handleApiError(err, "Could not delete goal."));
-      toast("Goal removed."); return;
+        .then(() => {
+          toast("Goal removed.");
+        })
+        .catch((err) => {
+          if ((!err || err.status !== 401) && currentUserId === reqUserId) {
+            if (!state.goals.some((g) => g.id === removedGoal.id)) {
+              state.goals.splice(Math.min(goalIndex, state.goals.length), 0, removedGoal);
+            }
+            if (removedTasks.length) {
+              const existingTaskIds = new Set(state.tasks.map((t) => t.id));
+              state.tasks.push(...removedTasks.filter((t) => !existingTaskIds.has(t.id)));
+            }
+            persist();
+            render();
+          }
+          handleApiError(err, "Could not delete goal.");
+        });
+      return;
     }
     if (action === "toggle-goal-subtask") {
       const g = state.goals.find((x) => x.id === actionEl.dataset.goal);
@@ -1372,22 +1427,47 @@
       return;
     }
     if (action === "delete-goal-subtask") {
-      const g = state.goals.find((x) => x.id === actionEl.dataset.goal);
+      const goalId = actionEl.dataset.goal;
       const subId = actionEl.dataset.sub;
+      const reqUserId = currentUserId;
+      const g = state.goals.find((x) => x.id === goalId);
       if (g) {
-        g.subtasks = g.subtasks.filter((s) => s.id !== subId); persist(); render();
+        const subIndex = g.subtasks.findIndex((s) => s.id === subId);
+        if (subIndex === -1) return;
+        const removedSubtask = g.subtasks[subIndex];
+        const removedTasks = state.tasks.filter((t) => t.goalSubtaskId === subId);
+        g.subtasks = g.subtasks.filter((s) => s.id !== subId);
+        state.tasks = state.tasks.filter((t) => t.goalSubtaskId !== subId);
+        persist(); render();
         api(`/api/planner/goals/${encodeURIComponent(g.id)}/subtasks/${encodeURIComponent(subId)}`, { method: "DELETE" })
-          .catch((err) => handleApiError(err, "Could not delete step."));
+          .catch((err) => {
+            if ((!err || err.status !== 401) && currentUserId === reqUserId) {
+              const targetGoal = state.goals.find((x) => x.id === goalId);
+              if (targetGoal && !targetGoal.subtasks.some((s) => s.id === removedSubtask.id)) {
+                targetGoal.subtasks.splice(Math.min(subIndex, targetGoal.subtasks.length), 0, removedSubtask);
+              }
+              if (removedTasks.length) {
+                const existingTaskIds = new Set(state.tasks.map((t) => t.id));
+                state.tasks.push(...removedTasks.filter((t) => !existingTaskIds.has(t.id)));
+              }
+              persist();
+              render();
+            }
+            handleApiError(err, "Could not delete step.");
+          });
       }
       return;
     }
     if (action === "send-subtask-to-week") {
+      const requestUserId = currentUserId || window.LifeSyncAuth?.getUser?.()?.id || null;
+      if (!requestUserId) return;
       const g = state.goals.find((x) => x.id === actionEl.dataset.goal);
       const st = g?.subtasks.find((s) => s.id === actionEl.dataset.sub);
       if (st) {
         api("/api/planner/tasks", {
           method: "POST",
           body: JSON.stringify({
+            goalSubtaskId: st.id,
             title: st.title,
             day: state.meta.activeDay,
             time: "",
@@ -1400,11 +1480,15 @@
           })
         })
           .then((res) => {
+            if (!isSameActiveUser(requestUserId)) return;
             if (res.task) state.tasks.push(res.task);
             persist();
             toast("Scheduled into your weekly planner.", "sage");
           })
-          .catch((err) => handleApiError(err, "Could not schedule step."));
+          .catch((err) => {
+            if (!isSameActiveUser(requestUserId)) return;
+            handleApiError(err, "Could not schedule step.");
+          });
       }
       return;
     }
@@ -1884,6 +1968,55 @@
     }
   });
 
+  function resetClientSessionState({ clearUserCache = false } = {}) {
+    dumpParseToken += 1;
+    if (dumpParseTimer) {
+      clearTimeout(dumpParseTimer);
+      dumpParseTimer = null;
+    }
+    if (clearUserCache && currentUserId && window.LifeSyncMigration) {
+      window.LifeSyncMigration.clearCache(currentUserId);
+    }
+    if (voice && voice.isListening?.()) {
+      voice.stop();
+    }
+    currentUserId = null;
+    state = S.createEmptyState();
+    pgFinance = {
+      viewMonth: (state.meta.activeDay || new Date().toISOString().slice(0, 10)).slice(0, 7),
+      monthlyBudget: 0,
+      budgetsByMonth: {},
+      transactions: [],
+      savingsGoals: [],
+      bills: [],
+      loading: false,
+      loaded: false,
+      fromCache: false,
+      error: ""
+    };
+    financeBusy = false;
+
+    ui.view = "dashboard";
+    ui.dumpDraft = "";
+    ui.dumpParsed = [];
+    ui.dumpLoading = false;
+    ui.isRecording = false;
+    ui.weekFilter = "all";
+    ui.mobileWeekDay = state.meta.activeDay;
+    ui.routineDay = state.meta.activeDay;
+    ui.healthDay = state.meta.activeDay;
+    ui.bookFilter = "all";
+    ui.goalFilter = "all";
+    ui.financeFilter = "all";
+    ui.plannerStale = false;
+    ui.plannerError = "";
+
+    closeModal();
+    if (moreBackdrop) moreBackdrop.hidden = true;
+    if (mainEl) mainEl.innerHTML = "";
+    if (serenityEl) serenityEl.innerHTML = "";
+  }
+
   // Boot with authentication check and URL hash support
   const initialHash = location.hash.replace("#", "");
   if (["dashboard", "brain-dump", "weekly", "routines", "health", "finance", "books", "goals"].includes(initialHash)) {
@@ -1893,7 +2026,15 @@
   if (window.LifeSyncAuth) {
     window.LifeSyncAuth.boot({
       onAuthenticated(session) {
-        currentUserId = session?.user?.id || null;
+        const nextUserId = session?.user?.id || null;
+        if (currentUserId && currentUserId !== nextUserId) {
+          resetClientSessionState();
+        }
+        const hashView = location.hash.replace("#", "");
+        if (["dashboard", "brain-dump", "weekly", "routines", "health", "finance", "books", "goals"].includes(hashView)) {
+          ui.view = hashView;
+        }
+        currentUserId = nextUserId;
         const cached = currentUserId && window.LifeSyncMigration
           ? window.LifeSyncMigration.loadCache(currentUserId)
           : null;
@@ -1915,24 +2056,10 @@
         loadFinanceFromServer();
       },
       onLoggedOut() {
-        if (currentUserId && window.LifeSyncMigration) {
-          window.LifeSyncMigration.clearCache(currentUserId);
+        resetClientSessionState({ clearUserCache: true });
+        if (location.hash && location.hash !== "#dashboard") {
+          history.replaceState(null, "", "#dashboard");
         }
-        currentUserId = null;
-        state = S.createEmptyState();
-        pgFinance = {
-          viewMonth: (state.meta.activeDay || "2027-01-05").slice(0, 7),
-          monthlyBudget: 0,
-          budgetsByMonth: {},
-          transactions: [],
-          savingsGoals: [],
-          bills: [],
-          loading: false,
-          loaded: false,
-          error: ""
-        };
-        closeModal();
-        moreBackdrop.hidden = true;
       }
     });
   } else {

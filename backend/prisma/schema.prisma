@@ -69,24 +69,27 @@ model Session {
 }
 
 model Task {
-  id        String   @id @default(cuid())
-  userId    String   @map("user_id")
-  title     String
-  day       String?
-  time      String   @default("")
-  priority  String   @default("medium")
-  category  String   @default("Personal")
-  deadline  String   @default("")
-  reminder  String   @default("")
-  notes     String   @default("")
-  completed Boolean  @default(false)
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id            String   @id @default(cuid())
+  userId        String   @map("user_id")
+  goalSubtaskId String?  @map("goal_subtask_id")
+  title         String
+  day           String?
+  time          String   @default("")
+  priority      String   @default("medium")
+  category      String   @default("Personal")
+  deadline      String   @default("")
+  reminder      String   @default("")
+  notes         String   @default("")
+  completed     Boolean  @default(false)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  goalSubtask GoalSubtask? @relation(fields: [goalSubtaskId], references: [id], onDelete: Cascade)
 
   @@index([userId, day])
   @@index([userId, completed])
+  @@index([userId, goalSubtaskId])
   @@map("tasks")
 }
 
@@ -176,7 +179,8 @@ model GoalSubtask {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  goal Goal @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  goal  Goal   @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  tasks Task[]
 
   @@index([goalId])
   @@map("goal_subtasks")

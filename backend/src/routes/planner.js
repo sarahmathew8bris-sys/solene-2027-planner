@@ -170,6 +170,23 @@ router.post("/tasks", requireCsrf, async (req, res, next) => {
     const reminder = String(req.body?.reminder || "").slice(0, 10);
     const notes = String(req.body?.notes || "").slice(0, 1000);
     const completed = Boolean(req.body?.completed);
+    const rawGoalSubtaskId = req.body?.goalSubtaskId;
+    let goalSubtaskId = null;
+
+    if (rawGoalSubtaskId !== undefined && rawGoalSubtaskId !== null && rawGoalSubtaskId !== "") {
+      if (typeof rawGoalSubtaskId !== "string" || !rawGoalSubtaskId.trim()) {
+        return res.status(400).json({ error: "Invalid goal subgoal reference." });
+      }
+      const trimmedSubId = rawGoalSubtaskId.trim();
+      const linkedSubtask = await prisma.goalSubtask.findFirst({
+        where: { id: trimmedSubId, goal: { userId: req.user.id } },
+        select: { id: true }
+      });
+      if (!linkedSubtask) {
+        return res.status(400).json({ error: "Invalid or inaccessible goal subgoal reference." });
+      }
+      goalSubtaskId = linkedSubtask.id;
+    }
 
     if (!title || title.length > 200) {
       return res.status(400).json({ error: "Task title is required (1–200 characters)." });
@@ -187,6 +204,7 @@ router.post("/tasks", requireCsrf, async (req, res, next) => {
     const task = await prisma.task.create({
       data: {
         userId: req.user.id,
+        goalSubtaskId,
         title,
         day,
         time,
