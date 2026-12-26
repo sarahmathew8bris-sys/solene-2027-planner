@@ -5,8 +5,7 @@ generator client {
 datasource db {
   provider  = "postgresql"
   url       = env("DATABASE_URL")
-  // For Prisma migrations with a pooled DATABASE_URL, set DIRECT_URL in .env and uncomment:
-  // directUrl = env("DIRECT_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 model User {
