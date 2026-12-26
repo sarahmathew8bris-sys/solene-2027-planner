@@ -49,8 +49,6 @@
 
   function persist() {
     serenityEl.innerHTML = V.renderSidebarSerenity(state);
-    const yrPill = document.getElementById("mobile-year-pill");
-    if (yrPill) yrPill.textContent = (state.meta.activeDay || new Date().toISOString().slice(0, 10)).slice(0, 4);
     const uid = window.LifeSyncAuth?.getUser()?.id;
     if (uid && window.LifeSyncMigration) {
       window.LifeSyncMigration.saveCache(uid, state, pgFinance);
@@ -211,8 +209,6 @@
 
   function render() {
     serenityEl.innerHTML = V.renderSidebarSerenity(state);
-    const yrPill = document.getElementById("mobile-year-pill");
-    if (yrPill) yrPill.textContent = (state.meta.activeDay || new Date().toISOString().slice(0, 10)).slice(0, 4);
     updateNavHighlight();
 
     switch (ui.view) {
