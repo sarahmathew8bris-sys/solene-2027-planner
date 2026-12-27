@@ -30,6 +30,14 @@
     return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 10h18M12 14v4M10 16h4"/></svg>`;
   }
 
+  function moonIcon() {
+    return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>`;
+  }
+
+  function sunIcon() {
+    return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
+  }
+
   function ringSVG(pct, size = 62, stroke = 5, large = false, color = "var(--rose)") {
     const r = (size - stroke) / 2;
     const c = 2 * Math.PI * r;
@@ -133,9 +141,19 @@
         </g>`;
     }).join("");
 
+    const isDark = typeof document !== "undefined" && document.documentElement?.getAttribute?.("data-theme") === "dark";
+
     return `
       <div class="view-enter">
         <section class="hero-banner" aria-label="Welcome banner">
+          <button
+            class="hero-theme-btn"
+            id="dashboard-theme-toggle"
+            data-action="toggle-theme"
+            type="button"
+            aria-label="${isDark ? "Switch to light mode" : "Switch to dark mode"}"
+            title="${isDark ? "Switch to Light (Warm Ivory)" : "Switch to Dark (Dusty Rose)"}"
+          >${isDark ? sunIcon() : moonIcon()}</button>
           <div class="hero-inner">
             <div class="hero-date">${esc(S.formatLongDate(activeDay))}</div>
             <h1 class="hero-title">Good morning, <em>${esc(state.meta.userName || "lovely")}</em></h1>

@@ -8,8 +8,61 @@
   const V = window.LifeSyncViews;
   const esc = S.escapeHTML;
 
+  const DEVICE_THEME_KEY = "lifesync.theme";
+  const USER_THEME_PREFIX = "lifesync.theme.";
+
   let state = S.createEmptyState();
   let currentUserId = null;
+  let currentTheme = "light";
+
+  function normalizeTheme(theme) {
+    return theme === "dark" ? "dark" : "light";
+  }
+
+  function readStoredTheme(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw === "dark" || raw === "light" ? raw : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeStoredTheme(key, theme) {
+    try {
+      localStorage.setItem(key, normalizeTheme(theme));
+    } catch {
+      // Ignore storage quota or privacy-mode errors
+    }
+  }
+
+  function getDeviceTheme() {
+    return readStoredTheme(DEVICE_THEME_KEY) || "light";
+  }
+
+  function getUserTheme(userId) {
+    if (userId) {
+      const userSaved = readStoredTheme(`${USER_THEME_PREFIX}${userId}`);
+      if (userSaved) return userSaved;
+    }
+    return getDeviceTheme();
+  }
+
+  function applyTheme(theme, { persistChoice = false } = {}) {
+    currentTheme = normalizeTheme(theme);
+    if (document.documentElement) {
+      document.documentElement.setAttribute("data-theme", currentTheme);
+    }
+    const themeSel = document.getElementById("settings-theme-select");
+    if (themeSel) themeSel.value = currentTheme;
+    if (persistChoice) {
+      const targetKey = currentUserId ? `${USER_THEME_PREFIX}${currentUserId}` : DEVICE_THEME_KEY;
+      writeStoredTheme(targetKey, currentTheme);
+    }
+    return currentTheme;
+  }
+
+  applyTheme(getDeviceTheme());
   let pgFinance = {
     viewMonth: (state.meta.activeDay || "2027-01-05").slice(0, 7),
     monthlyBudget: 0,
@@ -965,10 +1018,19 @@
             <input class="input" type="number" min="1" max="200" name="readingGoal2027" value="${state.meta.readingGoal2027 || 24}" />
           </label>
         </div>
-        <label class="field">
-          <span class="field-label">Planner "Today" anchor date</span>
-          <input class="input" type="date" name="activeDay" value="${esc(state.meta.activeDay)}" />
-        </label>
+        <div class="form-grid">
+          <label class="field">
+            <span class="field-label">Planner "Today" anchor date</span>
+            <input class="input" type="date" name="activeDay" value="${esc(state.meta.activeDay)}" />
+          </label>
+          <label class="field">
+            <span class="field-label">Theme</span>
+            <select class="select" name="theme" id="settings-theme-select">
+              <option value="light" ${currentTheme === "light" ? "selected" : ""}>Light (Warm Ivory)</option>
+              <option value="dark" ${currentTheme === "dark" ? "selected" : ""}>Dark (Dusty Rose)</option>
+            </select>
+          </label>
+        </div>
         <div class="card-soft" style="padding:14px 16px">
           <div class="text-sm" style="font-weight:500;margin-bottom:8px">Data & Backup</div>
           <p class="text-xs text-muted mb-2">Your planner entries are synced securely to your LifeSync account.</p>
@@ -990,6 +1052,13 @@
       </form>
     `);
   }
+
+  document.addEventListener("change", (e) => {
+    if (e.target && e.target.id === "settings-theme-select") {
+      applyTheme(e.target.value, { persistChoice: true });
+      if (ui.view === "dashboard") render();
+    }
+  });
 
   /* ---------- Global Click Delegation ---------- */
   document.addEventListener("click", (e) => {
@@ -1015,6 +1084,12 @@
 
     if (e.target.closest("#open-settings-btn, #mobile-settings-btn")) {
       openSettingsModal();
+      return;
+    }
+
+    if (e.target.closest("#dashboard-theme-toggle, [data-action='toggle-theme']")) {
+      applyTheme(currentTheme === "dark" ? "light" : "dark", { persistChoice: true });
+      render();
       return;
     }
 
@@ -1733,6 +1808,8 @@
       const readingGoal2027 = Math.max(1, Math.min(200, Number(fd.get("readingGoal2027")) || 24));
       const activeDay = String(fd.get("activeDay") || state.meta.activeDay);
       const weekStart = S.getMondayISO(activeDay);
+      const selectedTheme = fd.get("theme");
+      if (selectedTheme !== null) applyTheme(selectedTheme, { persistChoice: true });
 
       if (submitBtn) submitBtn.disabled = true;
       api("/api/account/preferences", {
@@ -2011,6 +2088,7 @@
     if (moreBackdrop) moreBackdrop.hidden = true;
     if (mainEl) mainEl.innerHTML = "";
     if (serenityEl) serenityEl.innerHTML = "";
+    applyTheme(getDeviceTheme());
   }
 
   // Boot with authentication check and URL hash support
@@ -2031,6 +2109,7 @@
           ui.view = hashView;
         }
         currentUserId = nextUserId;
+        applyTheme(getUserTheme(currentUserId));
         const cached = currentUserId && window.LifeSyncMigration
           ? window.LifeSyncMigration.loadCache(currentUserId)
           : null;
