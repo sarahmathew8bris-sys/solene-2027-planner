@@ -3,7 +3,7 @@
    ========================================================================== */
 
 (function (global) {
-  const { uid, getWeekDates, formatDayName, addDaysISO } = global.LifeSyncStore;
+  const { uid, getWeekDates, formatDayName, addDaysISO, toDateISO } = global.LifeSyncStore;
 
   const DAY_MAP = {
     monday: 0, mon: 0,
@@ -51,23 +51,66 @@
     return "";
   }
 
-  function detectDay(text, weekStartISO, activeDayISO) {
-    const dates = getWeekDates(weekStartISO);
+  const MONTH = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+  const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  const DATE_PATTERNS = [
+    new RegExp(`\\b${MONTH}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?:,?\\s+(\\d{4}))?`, "i"),
+    new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}\\b(?:,?\\s+(\\d{4}))?`, "i"),
+    /\b(?:on|by)\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b/i
+  ];
+
+  // past = true for money already spent or received: pick the latest match up to today.
+  function detectCalendarDate(text, todayISO, past) {
+    const [y, m] = todayISO.split("-").map(Number);
+    const build = (yr, mo, d) => {
+      const dt = new Date(yr, mo, d);
+      return dt.getDate() === d ? toDateISO(dt) : "";
+    };
+    const pick = (list) => {
+      const ok = list.filter((iso) => iso && (past ? iso <= todayISO : iso >= todayISO));
+      return (past ? ok[ok.length - 1] : ok[0]) || "";
+    };
+    for (let i = 0; i < DATE_PATTERNS.length; i++) {
+      const match = text.match(DATE_PATTERNS[i]);
+      if (!match) continue;
+      let iso = "";
+      if (i === 2) {
+        iso = pick([-2, -1, 0, 1, 2].map((o) => build(y, m - 1 + o, Number(match[1]))));
+      } else {
+        const mo = MONTHS.indexOf(match[i === 0 ? 1 : 2].slice(0, 3).toLowerCase());
+        const d = Number(match[i === 0 ? 2 : 1]);
+        iso = match[3] ? build(Number(match[3]), mo, d) : pick([y - 1, y, y + 1].map((yr) => build(yr, mo, d)));
+      }
+      if (iso) return { iso, matched: match[0] };
+    }
+    return null;
+  }
+
+  function detectDay(text, activeDayISO, past = false) {
     if (/\btoday\b/i.test(text)) return activeDayISO;
     if (/\btomorrow\b/i.test(text)) return addDaysISO(activeDayISO, 1);
+    if (/\byesterday\b/i.test(text)) return addDaysISO(activeDayISO, -1);
+    const dated = detectCalendarDate(text, activeDayISO, past);
+    if (dated) return dated.iso;
 
-    const lower = text.toLowerCase();
+    const [y, m, d] = activeDayISO.split("-").map(Number);
+    const todayIdx = (new Date(y, m - 1, d).getDay() + 6) % 7; // Monday = 0
+    const offset = (idx) => (past ? -((todayIdx - idx + 7) % 7) : (idx - todayIdx + 7) % 7);
     for (const [token, idx] of Object.entries(DAY_MAP)) {
-      const re = new RegExp(`\\b${token}\\b`, "i");
-      if (re.test(lower)) return dates[idx];
+      if (new RegExp(`\\b${token}\\b`, "i").test(text)) {
+        const next = !past && offset(idx) === 0 && new RegExp(`\\bnext\\s+${token}\\b`, "i").test(text);
+        return addDaysISO(activeDayISO, next ? 7 : offset(idx));
+      }
     }
-    if (/\bweekend\b/i.test(lower)) return dates[5];
+    if (/\bweekend\b/i.test(text)) return addDaysISO(activeDayISO, !past && todayIdx === 6 ? 0 : offset(5));
     return "";
   }
 
   function detectFinanceDetails(text) {
     const hasFinanceCue = /\b(spent|paid|received|earned|salary|income|expense|credited|bought.*for|₹|\$|€|£|rs\.?|inr)\b/i.test(text);
-    const amountMatch = text.match(/(?:₹|\$|€|£|rs\.?\s*|inr\s*)?\b(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)\b/i);
+    // Ignore the day number in a date ("Jan 15") when looking for the amount.
+    const dated = detectCalendarDate(text, toDateISO(new Date()), true);
+    const amountMatch = (dated ? text.replace(dated.matched, " ") : text).match(/(?:₹|\$|€|£|rs\.?\s*|inr\s*)?\b(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)\b/i);
     if (!hasFinanceCue || !amountMatch) return null;
 
     const amount = Number(amountMatch[1].replace(/,/g, ""));
@@ -153,7 +196,7 @@
       const destination = detectDestination(chunk, financeInfo);
       const priority = detectPriority(chunk);
       const time = detectTime(chunk);
-      let day = detectDay(chunk, state.meta.weekStart, state.meta.activeDay);
+      let day = detectDay(chunk, state.meta.activeDay, destination === "finance");
       const category = detectCategory(chunk, destination, financeInfo);
       let title = cleanTitle(chunk);
 
@@ -167,7 +210,7 @@
       }
 
       if ((destination === "task" || destination === "reminder") && !day) {
-        day = suggestBestDay(state, priority);
+        day = suggestBestDay(state);
       }
 
       return {
@@ -188,12 +231,10 @@
     });
   }
 
-  function suggestBestDay(state, priority) {
+  function suggestBestDay(state) {
     const weekDates = getWeekDates(state.meta.weekStart);
     const activeIdx = Math.max(0, weekDates.indexOf(state.meta.activeDay));
-    const candidates = priority === "high"
-      ? weekDates.slice(activeIdx)
-      : weekDates;
+    const candidates = weekDates.slice(activeIdx);
 
     let bestDay = candidates[0] || weekDates[0];
     let lowestLoad = Infinity;
@@ -213,7 +254,10 @@
    * across Monday–Sunday with a calm max-task balance so users never feel overwhelmed.
    */
   function autoOrganizeWeek(state) {
-    const weekDates = getWeekDates(state.meta.weekStart);
+    // Never move tasks into days that have already passed.
+    const days = getWeekDates(state.meta.weekStart);
+    const upcoming = days.filter((d) => d >= state.meta.activeDay);
+    const weekDates = upcoming.length ? upcoming : days;
     const unscheduled = state.tasks.filter((t) => !t.day && !t.completed);
     const counts = {};
     for (const d of weekDates) {

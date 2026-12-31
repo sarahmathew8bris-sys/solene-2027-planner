@@ -186,6 +186,11 @@ router.post("/tasks", requireCsrf, async (req, res, next) => {
         return res.status(400).json({ error: "Invalid or inaccessible goal subgoal reference." });
       }
       goalSubtaskId = linkedSubtask.id;
+
+      const openTask = await prisma.task.findFirst({
+        where: { userId: req.user.id, goalSubtaskId, completed: false }
+      });
+      if (openTask) return res.json({ task: openTask, duplicate: true });
     }
 
     if (!title || title.length > 200) {

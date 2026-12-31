@@ -477,7 +477,7 @@
                         </select>
                         ${item.destination === "task" ? `
                           <select class="mini-select" data-parsed-field="day" data-idx="${idx}" aria-label="Scheduled day">
-                            ${weekDates.map((d) => `<option value="${d}" ${item.day === d ? "selected" : ""}>${esc(S.formatDayName(d))}, ${esc(S.formatShortDate(d))}</option>`).join("")}
+                            ${[...new Set([...Array.from({ length: 14 }, (_, i) => S.addDaysISO(state.meta.activeDay, i)), item.day])].sort().map((d) => `<option value="${d}" ${item.day === d ? "selected" : ""}>${esc(S.formatDayName(d))}, ${esc(S.formatShortDate(d))}</option>`).join("")}
                           </select>
                           <select class="mini-select" data-parsed-field="priority" data-idx="${idx}" aria-label="Priority">
                             <option value="high" ${item.priority === "high" ? "selected" : ""}>High</option>
@@ -761,7 +761,7 @@
             </div>
             <label class="field">
               <span class="field-label flex-between"><span>Hours slept</span><strong>${log.sleepHours} h</strong></span>
-              <input type="range" min="3" max="12" step="0.5" value="${log.sleepHours}" id="sleep-hours-slider" />
+              <input type="range" min="0" max="24" step="0.25" value="${log.sleepHours}" id="sleep-hours-slider" />
             </label>
             <div class="form-grid mt-2">
               <label class="field"><span class="field-label">Bedtime</span><input class="input" style="padding:6px 9px;font-size:0.82rem" type="time" id="sleep-bedtime" value="${esc(log.bedtime)}" /></label>

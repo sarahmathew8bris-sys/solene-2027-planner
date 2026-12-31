@@ -134,6 +134,34 @@
     return authUid === requestUserId;
   }
 
+  // "Today" always follows the device clock, never a saved value.
+  function useRealToday() {
+    const today = S.toDateISO(new Date());
+    state.meta.activeDay = today;
+    state.meta.weekStart = S.getMondayISO(today);
+  }
+
+  function rollOverDay() {
+    const today = S.toDateISO(new Date());
+    const old = state.meta.activeDay;
+    if (!currentUserId || old === today) return;
+    // Do not re-render over something being typed; the next tick retries.
+    if (document.activeElement?.matches?.("input, textarea, select")) return;
+    if (state.meta.weekStart === S.getMondayISO(old)) state.meta.weekStart = S.getMondayISO(today);
+    ["routineDay", "healthDay", "mobileWeekDay"].forEach((k) => { if (ui[k] === old) ui[k] = today; });
+    if (pgFinance.viewMonth === old.slice(0, 7)) {
+      pgFinance.viewMonth = today.slice(0, 7);
+      pgFinance.monthlyBudget = pgFinance.budgetsByMonth?.[pgFinance.viewMonth]?.amount || 0;
+    }
+    state.meta.activeDay = today;
+    persist();
+    render();
+  }
+  setInterval(rollOverDay, 60000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) rollOverDay(); });
+
+  const schedulingSteps = new Set();
+
   async function loadPlannerFromServer() {
     const requestUserId = currentUserId || window.LifeSyncAuth?.getUser?.()?.id || null;
     if (!window.LifeSyncAuth || !requestUserId) return;
@@ -151,6 +179,7 @@
         brainDumps: data.brainDumps || [],
         savedNotes: data.savedNotes || []
       };
+      useRealToday();
       ui.routineDay = state.meta.activeDay;
       ui.healthDay = state.meta.activeDay;
       ui.mobileWeekDay = state.meta.activeDay;
@@ -576,9 +605,32 @@
       });
     }
     const bed = document.getElementById("sleep-bedtime");
-    if (bed) bed.addEventListener("change", () => { log.bedtime = bed.value; persist(); syncRoutineLog(day); });
     const wake = document.getElementById("sleep-waketime");
-    if (wake) wake.addEventListener("change", () => { log.wakeTime = wake.value; persist(); syncRoutineLog(day); });
+    const saveTimes = () => {
+      if (!bed.value || !wake.value) return;
+      const toMin = (v) => Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5));
+      const mins = (toMin(wake.value) - toMin(bed.value) + 1440) % 1440; // handles past midnight
+      log.bedtime = bed.value;
+      log.wakeTime = wake.value;
+      log.sleepHours = Math.round((mins / 60) * 100) / 100;
+      persist();
+      syncRoutineLog(day);
+      // Update the card in place: a full re-render would drop focus mid-typing.
+      const fresh = document.createElement("div");
+      fresh.innerHTML = V.renderRoutines(state, ui);
+      const chart = '[aria-label="7-day sleep chart"]';
+      const oldChart = document.querySelector(chart);
+      const card = oldChart.parentElement;
+      const newChart = fresh.querySelector(chart);
+      card.querySelector(".card-kicker").textContent = newChart.parentElement.querySelector(".card-kicker").textContent;
+      oldChart.innerHTML = newChart.innerHTML;
+      sleepSlider.value = log.sleepHours;
+      sleepSlider.parentElement.querySelector("strong").textContent = `${log.sleepHours} h`;
+    };
+    if (bed && wake) {
+      bed.addEventListener("change", saveTimes);
+      wake.addEventListener("change", saveTimes);
+    }
 
     const exType = document.getElementById("exercise-type");
     const exMins = document.getElementById("exercise-mins");
@@ -1019,10 +1071,6 @@
           </label>
         </div>
         <div class="form-grid">
-          <label class="field">
-            <span class="field-label">Planner "Today" anchor date</span>
-            <input class="input" type="date" name="activeDay" value="${esc(state.meta.activeDay)}" />
-          </label>
           <label class="field">
             <span class="field-label">Theme</span>
             <select class="select" name="theme" id="settings-theme-select">
@@ -1534,7 +1582,8 @@
       if (!requestUserId) return;
       const g = state.goals.find((x) => x.id === actionEl.dataset.goal);
       const st = g?.subtasks.find((s) => s.id === actionEl.dataset.sub);
-      if (st) {
+      if (st && !schedulingSteps.has(st.id)) {
+        schedulingSteps.add(st.id);
         api("/api/planner/tasks", {
           method: "POST",
           body: JSON.stringify({
@@ -1552,14 +1601,15 @@
         })
           .then((res) => {
             if (!isSameActiveUser(requestUserId)) return;
-            if (res.task) state.tasks.push(res.task);
+            if (res.task && !state.tasks.some((t) => t.id === res.task.id)) state.tasks.push(res.task);
             persist();
-            toast("Scheduled into your weekly planner.", "sage");
+            toast(res.duplicate ? "This step is already in your planner." : "Scheduled into your weekly planner.", "sage");
           })
           .catch((err) => {
             if (!isSameActiveUser(requestUserId)) return;
             handleApiError(err, "Could not schedule step.");
-          });
+          })
+          .finally(() => schedulingSteps.delete(st.id));
       }
       return;
     }
@@ -1806,26 +1856,18 @@
       const userName = String(fd.get("userName") || "Maya").trim();
       const waterGoal = Math.max(4, Math.min(16, Number(fd.get("waterGoal")) || 8));
       const readingGoal2027 = Math.max(1, Math.min(200, Number(fd.get("readingGoal2027")) || 24));
-      const activeDay = String(fd.get("activeDay") || state.meta.activeDay);
-      const weekStart = S.getMondayISO(activeDay);
       const selectedTheme = fd.get("theme");
       if (selectedTheme !== null) applyTheme(selectedTheme, { persistChoice: true });
 
       if (submitBtn) submitBtn.disabled = true;
       api("/api/account/preferences", {
         method: "PATCH",
-        body: JSON.stringify({ userName, waterGoal, readingGoal2027, activeDay, weekStart })
+        body: JSON.stringify({ userName, waterGoal, readingGoal2027 })
       })
         .then(() => {
           state.meta.userName = userName;
           state.meta.waterGoal = waterGoal;
           state.meta.readingGoal2027 = readingGoal2027;
-          state.meta.activeDay = activeDay;
-          state.meta.weekStart = weekStart;
-          ui.routineDay = activeDay;
-          ui.healthDay = activeDay;
-          ui.mobileWeekDay = activeDay;
-          pgFinance.viewMonth = activeDay.slice(0, 7);
           persist(); closeModal(); render();
           toast("Preferences saved.", "sage");
         })
@@ -2120,6 +2162,9 @@
         if (cached?.finance) {
           pgFinance = { ...pgFinance, ...cached.finance, loading: false, fromCache: true, error: "" };
         }
+        useRealToday();
+        ui.routineDay = ui.healthDay = ui.mobileWeekDay = state.meta.activeDay;
+        pgFinance.viewMonth = state.meta.activeDay.slice(0, 7);
         if (session?.user?.name) {
           state.meta.userName = session.user.name;
         }
